@@ -1043,6 +1043,14 @@ body {
   background: hsl(var(--destructive) / 0.1);
 }
 
+/* Touch: raise menu items to the 44pt HIG minimum target. The file-tree
+   menu's clamp math in FileTree.tsx mirrors this size. */
+@media (pointer: coarse) {
+  .ui-menu-item {
+    min-height: 44px;
+  }
+}
+
 .ui-menu-separator {
   height: 1px;
   margin: 4px;

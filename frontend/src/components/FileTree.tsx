@@ -12,11 +12,13 @@ import {
   normalizeTreePath,
 } from '../utils/fileTree';
 import { getFileTreeIcons } from '../utils/fileIconCategory';
+import { isCoarsePointer, setupTouchLongPressMenu } from '../utils/fileTreeTouchMenu';
 import type {
   FileTreeOptions,
   FileTreeRowDecorationContext,
   ContextMenuItem,
   ContextMenuOpenContext,
+  FileTreeDragAndDropConfig,
   FileTreeDropResult,
 } from '@pierre/trees';
 
@@ -56,14 +58,23 @@ const FILE_TREE_GLASS_CSS = `
   [data-file-tree-sticky-overlay='true'] {
     top: var(--file-tree-scroll-lift, 0px);
   }
+
+  /* Long-press opens the context menu on touch; the iOS callout would
+     compete with it. */
+  [data-type='item'] {
+    -webkit-touch-callout: none;
+  }
 `;
 
-function getTreeStyles(_theme: 'light' | 'dark'): Record<string, string> {
+function getTreeStyles(_theme: 'light' | 'dark', touch: boolean): Record<string, string> {
   return {
     height: '100%',
     width: '100%',
     backgroundColor: 'var(--color-bg)',
     color: 'var(--color-text)',
+    // Touch: grow the ⋮ trigger lane to the 44pt HIG minimum so it can be
+    // tapped reliably; the desktop default (~18px) only needs a mouse.
+    ...(touch ? { '--trees-action-lane-width-override': '44px' } : {}),
     // Pierre trees computes the scroll container's right padding as
     //   max(padding-inline - item-margin-x - scrollbar-gutter-measured, 0)
     // and the left padding as
@@ -232,11 +243,13 @@ function renderContextMenu(
   menu.appendChild(createMenuSeparator());
   menu.appendChild(deleteBtn);
 
-  // Keep the fixed-position box inside the viewport.
+  // Keep the fixed-position box inside the viewport. Item height tracks the
+  // 44px touch sizing from index.css so the clamp math stays honest.
   const menuWidth = 200;
   const itemCount = 3 + exportCount;
   const separatorCount = exportCount > 0 ? 2 : 1;
-  const menuHeight = itemCount * 32 + separatorCount * 9 + 8;
+  const itemHeight = isCoarsePointer() ? 44 : 32;
+  const menuHeight = itemCount * itemHeight + separatorCount * 9 + 8;
   const viewportWidth = window.innerWidth;
   const viewportHeight = window.innerHeight;
 
@@ -314,7 +327,14 @@ const FileTree: Component<FileTreeProps> = (props) => {
   let hostRef: HTMLDivElement | undefined;
   let model: PierreTree | undefined;
   let disposeGlassScroll = () => {};
+  let disposeTouchMenu = () => {};
   let placeholderPathSet = new Set<string>();
+  // Coarse pointer (touch): long-press opens the context menu instead of
+  // library drag-and-drop — the library's touch long-press starts a drag and
+  // suppresses `contextmenu`, leaving touch users with no way to reach the
+  // menu (tapping a file row opens it and closes the mobile drawer). HIG's
+  // gesture for context menus is touch-and-hold, so drag loses the gesture.
+  const touch = isCoarsePointer();
 
   const refreshPlaceholderPaths = () => {
     placeholderPathSet = collectPlaceholderPaths(props.nodes);
@@ -341,6 +361,53 @@ const FileTree: Component<FileTreeProps> = (props) => {
     refreshPlaceholderPaths();
     const paths = fileNodesToPaths(props.nodes, fileTreeVisibilityStore.showHidden());
 
+    // Touch: no library drag-and-drop (see `touch` above). File moves stay
+    // available on desktop; HIG expects menu alternatives eventually.
+    const dragAndDrop: FileTreeDragAndDropConfig = {
+      canDrag: (paths) => paths.length === 1,
+      canDrop: (event) => {
+        const { target, draggedPaths } = event;
+        if (target.kind === 'root') return true;
+        if (target.kind === 'directory') {
+          const dirPath = normalizeTreePath(target.directoryPath!);
+          const draggedPath = draggedPaths[0];
+          // Can't drop onto self
+          if (draggedPath === dirPath) return false;
+          // Can't drop onto own descendant (cycle prevention)
+          if (dirPath.startsWith(draggedPath)) return false;
+          // Placeholder Directories never receive contents.
+          if (collectPlaceholderPaths(props.nodes).has(dirPath)) return false;
+          return true;
+        }
+        return false;
+      },
+      onDropComplete: (event: FileTreeDropResult) => {
+        if (event.operation !== 'move') return;
+
+        const { draggedPaths, target } = event;
+        const from = draggedPaths[0];
+        let to = target.kind === 'root' ? '' : (target.directoryPath || '');
+        // Strip trailing slash from directory path for the API
+        if (to.endsWith('/')) to = to.slice(0, -1);
+
+        const pid = props.projectId;
+        if (!pid) return;
+
+        api.moveFile(from, to, pid)
+          .then(() => api.getFileTree(pid))
+          .then((tree) => fileStore.setFileTree(tree))
+          .catch((err: Error) => {
+            console.error('Move failed:', err);
+            alert(`Failed to move: ${err.message || 'Unknown error'}`);
+            // Re-sync tree state from server on error
+            api.getFileTree(pid)
+              .then((tree) => fileStore.setFileTree(tree))
+              .catch(() => {});
+          });
+      },
+      openOnDropDelay: 800,
+    };
+
     model = new PierreTree({
       paths,
       itemHeight: props.itemHeight,
@@ -360,50 +427,7 @@ const FileTree: Component<FileTreeProps> = (props) => {
           render: (item, context) => renderContextMenu(item, context, props),
         },
       },
-      dragAndDrop: {
-        canDrag: (paths) => paths.length === 1,
-        canDrop: (event) => {
-          const { target, draggedPaths } = event;
-          if (target.kind === 'root') return true;
-          if (target.kind === 'directory') {
-            const dirPath = normalizeTreePath(target.directoryPath!);
-            const draggedPath = draggedPaths[0];
-            // Can't drop onto self
-            if (draggedPath === dirPath) return false;
-            // Can't drop onto own descendant (cycle prevention)
-            if (dirPath.startsWith(draggedPath)) return false;
-            // Placeholder Directories never receive contents.
-            if (collectPlaceholderPaths(props.nodes).has(dirPath)) return false;
-            return true;
-          }
-          return false;
-        },
-        onDropComplete: (event: FileTreeDropResult) => {
-          if (event.operation !== 'move') return;
-
-          const { draggedPaths, target } = event;
-          const from = draggedPaths[0];
-          let to = target.kind === 'root' ? '' : (target.directoryPath || '');
-          // Strip trailing slash from directory path for the API
-          if (to.endsWith('/')) to = to.slice(0, -1);
-
-          const pid = props.projectId;
-          if (!pid) return;
-
-          api.moveFile(from, to, pid)
-            .then(() => api.getFileTree(pid))
-            .then((tree) => fileStore.setFileTree(tree))
-            .catch((err: Error) => {
-              console.error('Move failed:', err);
-              alert(`Failed to move: ${err.message || 'Unknown error'}`);
-              // Re-sync tree state from server on error
-              api.getFileTree(pid)
-                .then((tree) => fileStore.setFileTree(tree))
-                .catch(() => {});
-            });
-        },
-        openOnDropDelay: 800,
-      },
+      ...(touch ? {} : { dragAndDrop }),
       onSelectionChange: (selectedPaths) => {
         if (selectedPaths.length === 1) {
           const path = selectedPaths[0];
@@ -423,6 +447,9 @@ const FileTree: Component<FileTreeProps> = (props) => {
 
   onMount(() => {
     initTree();
+    if (touch && hostRef) {
+      disposeTouchMenu = setupTouchLongPressMenu(hostRef);
+    }
   });
 
   createEffect(() => {
@@ -435,6 +462,7 @@ const FileTree: Component<FileTreeProps> = (props) => {
 
   onCleanup(() => {
     disposeGlassScroll();
+    disposeTouchMenu();
     if (model) {
       model.cleanUp();
       model = undefined;
@@ -445,7 +473,7 @@ const FileTree: Component<FileTreeProps> = (props) => {
     <div
       ref={hostRef}
       class="pierre-file-tree-host"
-      style={getTreeStyles(props.theme || 'light')}
+      style={getTreeStyles(props.theme || 'light', touch)}
     />
   );
 };
