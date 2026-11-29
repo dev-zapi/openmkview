@@ -121,7 +121,9 @@ function normalizeSeq(seq) {
       pendingLine = null;
     }
     text += character.ch;
-    lineOf.push(character.line);
+    // `ch` may be a surrogate pair (astral code point): one source line per
+    // UTF-16 unit keeps `lineOf` aligned with `text.length`.
+    for (let unit = 0; unit < character.ch.length; unit += 1) lineOf.push(character.line);
   }
 
   return { text, lineOf };
@@ -188,7 +190,7 @@ function seqText(seq) {
   return text;
 }
 
-function parseInline(seq) {
+function parseInline(seq, references) {
   const atoms = [];
   let index = 0;
 
@@ -259,7 +261,7 @@ function parseInline(seq) {
     }
 
     if (character === '!' && at(seq, index + 1) === '[') {
-      const image = parseLinkAt(seq, index + 1, true);
+      const image = parseLinkAt(seq, index + 1, true, references);
       if (image) {
         index = image.next;
         continue;
@@ -270,7 +272,7 @@ function parseInline(seq) {
     }
 
     if (character === '[') {
-      const link = parseLinkAt(seq, index, false);
+      const link = parseLinkAt(seq, index, false, references);
       if (link) {
         atoms.push({ kind: 'opaque', chars: link.chars });
         index = link.next;
@@ -460,7 +462,7 @@ function normalizeReferenceLabel(label) {
   return label.replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
-function parseLinkAt(seq, open, image) {
+function parseLinkAt(seq, open, image, references) {
   const close = matchingBracket(seq, open);
   if (close === -1) return null;
 
@@ -517,10 +519,10 @@ function parseLinkAt(seq, open, image) {
     if (referenceClose === -1) return null;
     const referenceText = seqText(seq.slice(next + 1, referenceClose));
     const key = referenceText.trim() === '' ? labelText : referenceText;
-    resolved = definedReferences.has(normalizeReferenceLabel(key));
+    resolved = references.has(normalizeReferenceLabel(key));
     next = referenceClose + 1;
   } else {
-    resolved = definedReferences.has(normalizeReferenceLabel(labelText));
+    resolved = references.has(normalizeReferenceLabel(labelText));
   }
 
   if (!resolved) return null;
@@ -609,11 +611,9 @@ function isSingleTagLine(text) {
   return HTML_TAG.test(trimmed) && trimmed.endsWith('>') && HTML_TAG.exec(trimmed)[0] === trimmed;
 }
 
-let definedReferences = new Set();
-
 function collectDefinitions(logical) {
   const lines = new Set();
-  definedReferences = new Set();
+  const labels = new Set();
   let fence = null;
   let previousBlank = true;
   let previousDefinition = false;
@@ -645,7 +645,7 @@ function collectDefinitions(logical) {
     if (previousBlank || previousDefinition) {
       const definition = LINK_DEFINITION_RE.exec(text);
       if (definition) {
-        definedReferences.add(normalizeReferenceLabel(definition[1]));
+        labels.add(normalizeReferenceLabel(definition[1]));
         lines.add(entry.line);
         previousBlank = false;
         previousDefinition = true;
@@ -655,7 +655,7 @@ function collectDefinitions(logical) {
       const labelOnly = /^\s{0,3}\[([^\]]+)\]:\s*$/.exec(text);
       const destination = logical[index + 1]?.text;
       if (labelOnly && destination !== undefined && LINK_DESTINATION_RE.test(destination)) {
-        definedReferences.add(normalizeReferenceLabel(labelOnly[1]));
+        labels.add(normalizeReferenceLabel(labelOnly[1]));
         lines.add(entry.line);
         lines.add(logical[index + 1].line);
         index += 1;
@@ -668,7 +668,7 @@ function collectDefinitions(logical) {
     previousDefinition = false;
   }
 
-  return lines;
+  return { lines, labels };
 }
 
 function headingLevel(type) {
@@ -951,10 +951,10 @@ function joinInlineLines(lines) {
   return seq;
 }
 
-function makeParagraph(lines) {
+function makeParagraph(lines, references) {
   return {
     type: 'p',
-    chars: parseInline(joinInlineLines(lines)),
+    chars: parseInline(joinInlineLines(lines), references),
     leadingWs: false,
     trailingWs: true,
     startLine: lines[0].line,
@@ -1010,7 +1010,7 @@ function parseBlocks(logical, options) {
       content = content.replace(/[ \t]+#+[ \t]*$/, '').replace(/[ \t]+$/, '');
       pieces.push({
         type: `h${level}`,
-        chars: parseInline(toSeq(content, entry.line)),
+        chars: parseInline(toSeq(content, entry.line), options.references),
         leadingWs: false,
         trailingWs: true,
         startLine: entry.line,
@@ -1090,7 +1090,7 @@ function parseBlocks(logical, options) {
         for (let column = 0; column < columns; column += 1) {
           const cell = cells[column] ?? '';
           if (chars.length > 0) chars.push({ ch: ' ', line });
-          chars.push(...parseInline(toSeq(cell, line)));
+          chars.push(...parseInline(toSeq(cell, line), options.references));
         }
       };
       pushRow(headerCells, entry.line);
@@ -1226,14 +1226,14 @@ function parseBlocks(logical, options) {
     if (setext !== null) {
       pieces.push({
         type: `h${setext}`,
-        chars: parseInline(joinInlineLines(paragraphLines)),
+        chars: parseInline(joinInlineLines(paragraphLines), options.references),
         leadingWs: false,
         trailingWs: true,
         startLine: entry.line,
         endLine: cursor > index ? logical[cursor - 1].line : entry.line,
       });
     } else {
-      pieces.push(makeParagraph(paragraphLines));
+      pieces.push(makeParagraph(paragraphLines, options.references));
     }
     index = cursor;
   }
@@ -1246,7 +1246,9 @@ function parseList(logical, start, options) {
   const kind = markerKind(first[2]);
   const items = [];
   let loose = false;
+  let endLine = logical[start].line;
   const startItem = (match, lineIndex) => {
+    endLine = logical[lineIndex].line;
     items.push({
       lines: [{ text: match[4], line: logical[lineIndex].line }],
       contentIndent: contentIndentOf(match),
@@ -1294,6 +1296,7 @@ function parseList(logical, start, options) {
     const match = LIST_RE.exec(text);
     if (indentOf(text) >= current.contentIndent) {
       current.lines.push({ text: stripIndent(text, current.contentIndent), line: entry.line });
+      endLine = entry.line;
       cursor += 1;
       continue;
     }
@@ -1306,6 +1309,7 @@ function parseList(logical, start, options) {
     if (match) break;
     if (startsBlock(logical, cursor)) break;
     current.lines.push({ text, line: entry.line });
+    endLine = entry.line;
     cursor += 1;
   }
 
@@ -1329,7 +1333,7 @@ function parseList(logical, start, options) {
       leadingWs: true,
       trailingWs: true,
       startLine: logical[start].line,
-      endLine: cursor > start ? logical[cursor - 1].line : logical[start].line,
+      endLine,
     },
     next: cursor,
   };
@@ -1370,7 +1374,11 @@ function parseSourceBlocks(lines) {
   }
 
   const definitions = collectDefinitions(logical);
-  const pieces = parseBlocks(logical, { definitions, inListItem: false });
+  const pieces = parseBlocks(logical, {
+    definitions: definitions.lines,
+    references: definitions.labels,
+    inListItem: false,
+  });
 
   const headingStack = [];
   for (const piece of pieces) {

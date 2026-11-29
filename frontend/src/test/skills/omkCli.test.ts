@@ -619,7 +619,7 @@ describe('omk.mjs block-model parity with the renderer', () => {
       ].join('\n'),
     },
     {
-      name: 'a heading after another heading gets the previous one as ancestor',
+      name: 'a same-level heading pops the previous heading from the path',
       markdown: ['# One', '', '# Two', '', 'under two', ''].join('\n'),
     },
   ];

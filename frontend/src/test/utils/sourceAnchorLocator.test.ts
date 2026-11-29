@@ -528,4 +528,18 @@ describe('sourceAnchorLocator utils', () => {
       ranges: [{ start: 5, end: 5 }],
     });
   });
+
+  it('returns numeric lines for a quote ending with an astral character', () => {
+    const markdown = ['# Emoji', '', 'A block ends with 📂', ''].join('\n');
+
+    const location = locateAnchorInSource(
+      markdown,
+      anchor(textSegment('ends with 📂'))
+    );
+
+    expect(location).toEqual({
+      status: 'located',
+      ranges: [{ start: 3, end: 3 }],
+    });
+  });
 });
