@@ -1,8 +1,8 @@
 # OpenMKView annotation and auth HTTP API
 
 The raw HTTP surface behind the `omk.mjs` CLI. Use it when Node is unavailable,
-or when you need an endpoint the CLI does not expose (edit a Note, re-anchor,
-clear a project).
+or when you need an endpoint the CLI does not expose (edit a Note, clear a
+project).
 
 Everything below was exercised against a locally built `openmkview` instance
 at commit `c9b2954` on 2026-11-19, except the author-length error, which was
@@ -284,6 +284,12 @@ If the file does not exist at `relativePath`, this endpoint returns `[]`
 (200) — annotations whose path disappeared are not attached to a document.
 `relativePath` must still be a legal relative path (traversal is 400).
 
+`omk.mjs list --file` adds a client-side `outdated` field to every row it gets
+from this endpoint, by judging each Anchor against the file it fetched from
+`files/content`: `true` when the Anchor no longer locates, `false` when it
+does, `null` when the file cannot be read. The server response itself does not
+carry the field. `--outdated` keeps only the `true` rows and requires `--file`.
+
 ### GET /api/annotations/manage?project_id={id}[&author={name}]
 
 Project-wide management list. Every row is an Annotation plus
@@ -292,7 +298,9 @@ exists on disk (the **Missing File** state). Ordered by `relativePath`, then
 creation. `author` filters the same way as above.
 
 This is the only way to see Missing File rows, and the only list the CLI uses
-for `show` (there is no single-annotation GET).
+for `show` (there is no single-annotation GET). The project-wide list is not
+judged against any file, so it carries no `outdated` field; `omk.mjs list
+--outdated` therefore requires `--file`.
 
 ### POST /api/annotations
 
@@ -463,7 +471,7 @@ and `suffix`.
 ## Anchor construction
 
 The server cannot see rendered Markdown, so a client must build an Anchor from
-the text a reader sees. The rules are the frontend's block model:
+the text a reader sees. The rules are the Preview's rendered block model:
 
 - **blockHash** = `"blk-"` + 8 lowercase hex digits of FNV-1a (32-bit) over
   `"<blockType>\u0001<blockText>\u0001<occurrence>"`, where `occurrence` is the
@@ -483,7 +491,11 @@ the text a reader sees. The rules are the frontend's block model:
   heading text.
 - Frontmatter is not an annotatable block.
 
-The `omk.mjs` CLI implements this exactly. Without Node, the following
+The `omk.mjs` CLI implements this exactly, on its own block model
+(`lib/markdown.mjs`). That model matches the Preview's rendered blocks — it is
+kept identical to `frontend/src/utils/sourceMarkdownBlocks.ts` by a parity
+test — so the CLI and the Preview agree on block text, type, and heading path.
+Without Node, the following
 zero-dependency Python 3 helper produces the same result (verified against the
 CLI on paragraphs, wrapped prose, ATX/setext headings, fenced and indented
 code, blockquotes, lists with continuations, tables, images, and whole-file
@@ -814,6 +826,13 @@ The CLI's `--resolved` / `--unresolved` are client-side filters over
 `resolved`; add `| jq '[.[] | select(.resolved)]'` if you have `jq`, or filter
 in your language of choice.
 
+The CLI also adds an `outdated` field to each row: it fetches the file from
+`files/content` once, builds its block model, and sets `true`/`false` per
+Anchor, or `null` when the file cannot be read. `--outdated` keeps only the
+`true` rows. Raw HTTP has no such field; reproduce it only by building the
+Anchor and locating it in the rendered text (see [Anchor
+construction](#anchor-construction)).
+
 ### `omk.mjs list` (no --file) — project management list
 
 ```bash
@@ -821,7 +840,8 @@ curl -s "${AUTH[@]}" "$BASE/api/annotations/manage?project_id=$PROJECT_ID"
 ```
 
 `--orphans` keeps rows with `"missingFile": true`; `--author` maps to the query
-parameter of the same name.
+parameter of the same name. The project-wide list is not judged, so these rows
+carry no `outdated` field and `--outdated` is rejected without `--file`.
 
 ### `omk.mjs show <id>` — find one annotation
 
@@ -836,6 +856,10 @@ for id in $(curl -s "${AUTH[@]}" "$BASE/api/projects" \
 done
 # pipe through jq '.[] | select(.id == 7)' (or the equivalent)
 ```
+
+The CLI fetches the row's file once (even with `--context`) and adds an
+`outdated` field to the result: `true`/`false`, or `null` when the file cannot
+be read. Raw HTTP returns the row without it.
 
 ### `omk.mjs create` — annotate a quote
 
@@ -864,7 +888,45 @@ curl -s "${AUTH[@]}" -X POST "$BASE/api/annotations" \
 Omit `author`/`isAgent` for the human voice. Omit the quote to build a
 whole-file Anchor (the helper handles that when the second argument is absent).
 
-### `omk.mjs reply` — add a Reply
+### `omk.mjs reply` — re-anchor, reply and resolve in one call
+
+`reply` is the one command that acts on a thread. It accepts `--quote TEXT`
+(re-anchor), `--body TEXT` / `--body-file PATH` (append a Reply), and
+`--resolve` / `--undo` (set the Resolved flag). At least one action is
+required, and `--resolve` together with `--undo` is an error. The steps run in
+that fixed order — re-anchor, reply, resolve/undo — one request per step:
+`PUT /api/annotations/{id}/anchor` with `{"anchor":{...}}`, then
+`POST /api/annotations/{id}/notes`, then `PUT /api/annotations/{id}/resolved`
+with `{"resolved":true|false}`.
+
+`--quote` re-anchors first: the CLI finds the annotation's file, reads it,
+builds the new Anchor with the same rules as `create`, then sends it. A quote
+that is not in the file writes nothing. It works on any annotation, not only
+an Outdated one, and leaves the notes of the thread untouched.
+
+Success output is the Annotation returned by the last step, plus `applied` (the
+steps that ran, in order, from `re-anchor`, `reply`, `resolve`, `undo`), plus
+`previousSnapshot` (the anchored text before the re-anchor) when a re-anchor
+ran. When a later step fails, stdout carries the progress object and stderr the
+usual `{"error":"..."}`, exit code 1:
+
+```json
+{"applied":["re-anchor"],"annotation":{ ... },"failed":"reply","error":"Note body is required"}
+```
+
+Re-running only the remaining actions is safe.
+
+By hand, each step is one raw endpoint.
+
+Re-anchor (build the Anchor as in [Anchor construction](#anchor-construction)):
+
+```bash
+ANCHOR="$(python3 anchor.py ./target.md 'fox jumps')"
+curl -s "${AUTH[@]}" -X PUT "$BASE/api/annotations/7/anchor" \
+  -H 'Content-Type: application/json' -d "{\"anchor\":$ANCHOR}"
+```
+
+Reply:
 
 ```bash
 curl -s "${AUTH[@]}" -X POST "$BASE/api/annotations/7/notes" \
@@ -874,14 +936,12 @@ curl -s "${AUTH[@]}" -X POST "$BASE/api/annotations/7/notes" \
 
 The response is the whole thread; the new note is last.
 
-### `omk.mjs resolve` — mark a thread Resolved
+Resolve (send `{"resolved":false}` to undo):
 
 ```bash
 curl -s "${AUTH[@]}" -X PUT "$BASE/api/annotations/7/resolved" \
   -H 'Content-Type: application/json' -d '{"resolved":true}'
 ```
-
-`--undo` sends `false`.
 
 ### `omk.mjs batch-resolve` — many ids in one project
 
@@ -919,7 +979,6 @@ collected.
 
 - Edit a note: `PUT /api/annotations/{id}/notes/{note_id}` with
   `{"body":"..."}` — author and isAgent are preserved.
-- Re-anchor: `PUT /api/annotations/{id}/anchor` with `{"anchor":{...}}`.
 - Clear a project: `DELETE /api/annotations/project/{project_id}`.
 - Revoke a Tool Session: `DELETE /api/auth/tool-sessions/{id}`.
 - List Tool Sessions: `GET /api/auth/tool-sessions`.

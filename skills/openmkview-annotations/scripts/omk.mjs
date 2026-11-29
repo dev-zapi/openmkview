@@ -11,6 +11,7 @@
  *   - `lib/markdown.mjs` — pure block model and Anchor construction (mirrors
  *     the frontend rules; FNV-1a block hashes, whitespace-normalized block
  *     text, heading paths, 48-character quote context)
+ *   - `lib/anchor.mjs` — pure Outdated judgment over the block model
  *   - `lib/client.mjs` — config, argument parsing, HTTP, prompts, and the
  *     Tool Session exchange
  *   - `lib/domain.mjs` — pure project/thread helpers (normalization,

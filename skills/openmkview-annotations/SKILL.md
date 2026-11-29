@@ -1,6 +1,6 @@
 ---
 name: openmkview-annotations
-description: Read and write OpenMKView Annotations as an agent — list a file's or project's annotation threads, create an Annotation from a quoted span, reply under your own Author name, and resolve feedback. Use this skill whenever the user mentions OpenMKView annotations, annotation threads, review comments, 标注, comments left on a Markdown file, human feedback to consume, or asks you to annotate a document, leave review notes, respond to a reviewer, or close out feedback. Trigger it even when the user only says "look at the comments on README.md", "what does the reviewer want", "leave a note on this paragraph", or "resolve the annotations from claude" — the CLI in this skill is the supported way to do that, and hand-writing Anchor JSON without it usually produces an Outdated annotation.
+description: Read and write OpenMKView Annotations as an agent — list a file's or project's annotation threads, create an Annotation from a quoted span, reply under your own Author name, and resolve feedback. Also use it to find out which annotations an edit to a Markdown file broke and to re-anchor them, for example after editing a Markdown file in a Registered Project that has annotations. Use this skill whenever the user mentions OpenMKView annotations, annotation threads, review comments, 标注, comments left on a Markdown file, human feedback to consume, or asks you to annotate a document, leave review notes, respond to a reviewer, close out feedback, or check what an edit broke. Trigger it even when the user only says "look at the comments on README.md", "what does the reviewer want", "leave a note on this paragraph", or "resolve the annotations from claude" — the CLI in this skill is the supported way to do that, and hand-writing Anchor JSON without it usually produces an Outdated annotation.
 ---
 
 # OpenMKView Annotations
@@ -18,8 +18,11 @@ Vocabulary follows the project `GLOSSARY.md`:
   (free text) and an agent flag (`isAgent`).
 - **Anchor** — the reference to document content; the CLI computes it for you.
 - **Resolved** — the whole thread is dealt with. **Outdated** — the Anchor no
-  longer matches after an edit. **Missing File** — the file at the stored path
-  no longer exists (the wire field is `missingFile`).
+  longer matches after an edit; `omk list` and `omk show` report it as the
+  `outdated` field, an approximation of the Preview's state. **Re-anchor** —
+  replace an Outdated Anchor with a fresh reference to the text it belongs to
+  now, without touching the thread's notes. **Missing File** — the file at the
+  stored path no longer exists (the wire field is `missingFile`).
 - **Tool Session** — the non-expiring bearer credential agent clients use.
 
 Do not invent or hand-craft Anchor JSON. `create` fetches the file through the
@@ -84,13 +87,12 @@ code — branch on the exit code, not on prose.
 | `projects list [--open]` | List Registered Projects (camelCase fields, including `isOpen`); `--open` keeps open ones |
 | `projects open <dir>` | Validate the directory, then register or re-open it (idempotent); prints the project |
 | `projects detect [<dir>]` | Report whether a directory (default: cwd) is a Registered Project's root or nested inside one; includes the `matches` list, deepest first |
-| `list [--file PATH] [--project ID\|NAME\|PATH] [--author A] [--resolved\|--unresolved] [--orphans] [--new\|--since TS] [--text QUERY]` | Read threads. With `--file`: that file. Without: the project management list, including Missing File rows |
-| `show <id> [--project P] [--context N]` | Find one thread by id; `--context N` adds N neighboring blocks around the Anchor |
+| `list [--file PATH] [--project ID\|NAME\|PATH] [--author A] [--resolved\|--unresolved] [--orphans] [--outdated] [--new\|--since TS] [--text QUERY]` | Read threads. With `--file`: that file, judged with `outdated` on every row. Without: the project management list, including Missing File rows (no `outdated`). `--outdated` keeps only broken rows and requires `--file` |
+| `show <id> [--project P] [--context N]` | Find one thread by id, including its `outdated` field; `--context N` adds N neighboring blocks around the Anchor |
 | `create --file PATH (--body TEXT \| --body-file PATH) [--quote TEXT] [--author NAME] [--human] [--project P]` | Create a thread, optionally anchored to a quoted span |
-| `reply <id> (--body TEXT \| --body-file PATH) [--author NAME] [--human]` | Append a Reply |
-| `resolve <id...> [--undo] [--project P]` | Resolve (or un-resolve) one or more threads |
+| `reply <id> [--quote TEXT] [--body TEXT \| --body-file PATH] [--resolve \| --undo] [--author NAME] [--human] [--project P]` | Act on one thread: at least one action; steps run re-anchor (`--quote`), reply (`--body` / `--body-file`), resolve/undo (`--resolve` / `--undo`) |
 | `delete <id...> [--project P]` | Delete threads |
-| `batch-resolve <id...> --project P [--undo]` | Resolve many in one call |
+| `batch-resolve ID... --project P [--undo]` | Resolve many in one call |
 | `batch-delete <id...> --project P` | Delete many in one call |
 
 Write identity: writes default to author `agent` with `isAgent: true`, which is
@@ -116,6 +118,15 @@ round trip is needed.
 `list` without `--file` uses the management endpoint, so it also shows
 **Missing File** threads (`missingFile: true`). `--orphans` keeps only those.
 `list --file` returns `[]` when the file no longer exists.
+
+`list --file` and `show` judge each Anchor against the current file and add an
+`outdated` field: `true` when the Anchor no longer matches, `false` when it
+still does, and `null` when the file cannot be read (binary, truncated, or any
+error). This is the CLI's approximation of the Preview's Outdated state on its
+own block model; the Preview remains the surface that decides. Adding
+`--outdated` to `list --file` keeps only the `outdated: true` rows and drops
+the `null` ones. `--outdated` requires `--file`: the project-wide management
+list is not judged and carries no `outdated` field.
 
 `list --text QUERY` is a case-insensitive substring match over the thread's
 `snapshot` and every note body — a quick way to find the thread that mentioned
@@ -167,19 +178,35 @@ you turn it into a change and close the thread.
    annotation paths migrate); a filesystem move outside the app turns the thread
    into **Missing File**.
 
-4. **Reply with what you did**, under your own name:
+4. **Check what the edit broke.** Your edit can Outdate Anchors on the file:
 
    ```bash
-   node scripts/omk.mjs reply 7 --body "Clarified the prerequisite in the Setup section (commit abc123)." --author claude
+   node scripts/omk.mjs list --file README.md --outdated
    ```
 
-5. **Resolve the thread** once the request is satisfied:
+   For each Annotation your own edit broke:
+   - The request is satisfied — reply and close it in one call:
+     `node scripts/omk.mjs reply 7 --body "Clarified the prerequisite." --resolve --author claude`
+   - The comment still applies and you know where the text is now — re-anchor
+     it by quoting the new text:
+     `node scripts/omk.mjs reply 7 --quote "<new text>" --author claude`. Add
+     `--body` whenever the new text does not mean what the old one did.
+   - You cannot tell where it belongs — reply with a question and leave
+     re-anchoring to the human in the UI:
+     `node scripts/omk.mjs reply 7 --body "Which section should this move to?"`
+
+   Annotations broken by someone else's earlier edit are listed for the human
+   and are not re-anchored unless asked.
+
+5. **Close the thread** with the reply that answers it, using `reply --resolve`
+   so the reply and the Resolved flag land in one step:
 
    ```bash
-   node scripts/omk.mjs resolve 7
+   node scripts/omk.mjs reply 7 --body "Clarified the prerequisite in the Setup section (commit abc123)." --resolve --author claude
    ```
 
-   If several threads came from the same Author, close them together:
+   If several threads came from the same Author, close the ones you addressed
+   together:
 
    ```bash
    node scripts/omk.mjs list --project my-docs --author alice --unresolved
@@ -188,7 +215,7 @@ you turn it into a change and close the thread.
 
 Resolve only what you actually addressed. If a thread needs human input, reply
 with the question and leave it unresolved — the human sees the reply in the web
-UI. Use `--undo` to re-open a thread resolved by mistake.
+UI. Use `--undo` with `reply` to re-open a thread resolved by mistake.
 
 ## Workflow B — produce annotations, hand off to human review
 
@@ -214,9 +241,11 @@ review comments of your own.
 2. **Tell the human where to look** — the file path and the quoted text are
    enough; the web UI renders the thread in the annotation column.
 
-3. **Continue the conversation** with `reply` and close it with `resolve` after
-   the human responds. If the human edits the document and the Anchor no longer
-   matches, the thread shows **Outdated**; the human can re-anchor it in the UI.
+3. **Continue the conversation** with `reply` and close it with `reply
+   --resolve` after the human responds. If the human edits the document and the
+   Anchor no longer matches, the thread shows **Outdated**; whoever changed the
+   document re-anchors it — the human in the Preview, or you with `reply <id>
+   --quote "<new text>"` when your own edit broke the Anchor.
 
 4. **Clean up** notes that should not persist with `delete` (or `batch-delete`).
 
@@ -246,7 +275,9 @@ or `isAgent` as identity; the instance owner controls who can reach the API.
 | `No projects registered — run omk.mjs projects open <dir>` | Nothing is registered on this instance. Register the directory with `projects open <dir>`; the CLI validates it (Markdown/HTML must exist) before registering. |
 | `Cannot register <dir>: <reason>` | `projects open` rejected the directory. Known reasons are translated to English: directory does not exist, path is not a directory, no Markdown or HTML files found in the directory. |
 | `Cannot reach <url>` | The instance is down or the URL is wrong. Check `OPENMKVIEW_URL`. |
-| Annotation missing on reload / shows Outdated | The document changed. Reply with what changed; ask the human to re-anchor. |
+| Annotation missing on reload / shows Outdated | The document changed. Run `node scripts/omk.mjs list --file <path>` and read each row's `outdated` field, then act per Workflow A: close what you addressed with `reply --resolve`, or `reply --quote` a thread that still applies and whose new text you know. |
+| `--outdated requires --file (the project-wide list is not judged)` | `--outdated` only filters the per-file list. Pass `--file <path>`, or drop `--outdated`. |
+| `reply` failed part-way | Not an error string: when a later step fails, stdout carries `{"applied":[...],"annotation":...,"failed":"<step>","error":"..."}` and the usual `{"error":...}` goes to stderr. Read `applied` to see what took effect, then re-run only the remaining actions. |
 
 ## Reference material
 
@@ -254,15 +285,16 @@ or `isAgent` as identity; the instance owner controls who can reach the API.
   shapes, the exact error strings, Anchor construction rules, a zero-dependency
   Python Anchor builder, and curl recipes for **every** CLI operation. Read it
   when Node is unavailable, when you need an endpoint the CLI does not expose
-  (edit a note, re-anchor, clear a project, revoke a Tool Session), or when you
-  must debug a raw response.
+  (edit a note, clear a project, revoke a Tool Session), or when you must debug
+  a raw response.
 - `scripts/omk.mjs` — the CLI entry point (zero dependencies, Node ≥ 18). Run
   `--help` for the complete flag list. The implementation lives beside it in
   `scripts/lib/` (`markdown.mjs` block model + Anchor construction,
-  `domain.mjs` pure project/thread helpers, `client.mjs` config/HTTP/prompts,
-  `commands.mjs` dispatch); the whole `scripts/` directory travels with the
-  skill, so only Node itself is needed.
-- `evals/` — the fixture project, boot script, three eval prompts, and committed
+  `anchor.mjs` Outdated judgment over that model, `domain.mjs` pure
+  project/thread helpers, `client.mjs` config/HTTP/prompts, `commands.mjs`
+  dispatch); the whole `scripts/` directory travels with the skill, so only
+  Node itself is needed.
+- `evals/` — the fixture project, boot script, four eval prompts, and committed
   with/without-skill results; useful as executable examples of both workflows.
 
 ## Ground rules
@@ -270,6 +302,8 @@ or `isAgent` as identity; the instance owner controls who can reach the API.
 - Never hand-craft Anchor JSON if the CLI can build it.
 - Never write the password to disk; only the URL and Tool Session token belong
   in the config.
-- Reply and resolve; do not silently delete a human's thread.
+- Re-anchor only an Annotation your own edit broke, unless the human asks.
+- Reply and resolve (`reply --resolve`); do not silently delete a human's
+  thread.
 - Announce authorship honestly (`--author`, `--human`) so the web UI can mark
   the agent's voice distinctly.
