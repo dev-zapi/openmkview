@@ -108,18 +108,6 @@ _Avoid_: stale, orphan, broken, 失效批注
 The state of an Annotation whose stored path no longer exists in its Registered Project, typically after the file was deleted or moved outside the app. The Annotation is retained in SQLite and stays reachable from the management panel; it is not Outdated because its Anchor cannot be evaluated without the file.
 _Avoid_: orphan, orphaned row, path-orphaned, orphaned annotation
 
-**Trace**:
-The estimated location of an Outdated Annotation in the document: roughly where its Anchor used to attach, kept visible so the reader can return to the original place and read the thread. Derived from the Anchor's surviving context while the surrounding content still matches, otherwise estimated from its Recorded Position. Advisory by definition — a Trace never resolves an Anchor, never makes an Outdated Annotation Active, and is always presented as an estimate, unlike a highlight. An Outdated Annotation without a Trace is listed only.
-_Avoid_: approximate position, estimated location, ghost highlight, 位置提示, 估算位置
-
-**Recorded Position**:
-Where an Annotation's content sat in the raw Markdown the last time that place was known: a line range per Anchor segment. It is not part of the Anchor — it is the fallback source of a Trace once the surrounding content no longer matches, and it describes a past version of the document, so edits made since may have moved the true place.
-_Avoid_: stored location, position anchor, trace hint, 记录位置, 行号记录
-
-**Replay**:
-The estimate of where a Recorded Position lies in the current document, made once the Anchor's context no longer yields a Trace. It places the Annotation at a block at most — never a range inside it — and may single out one of several identical blocks; advisory like the Trace it feeds, it never resolves an Anchor.
-_Avoid_: position lookup, line mapping, 回放, 位置换算
-
 **Reply**:
 A note appended to an Annotation's thread after its first note, ordered by time. The thread is the human↔agent exchange surface: each Reply carries its own Authorship, so the two voices are distinguishable turn by turn.
 _Avoid_: response, follow-up comment, message
