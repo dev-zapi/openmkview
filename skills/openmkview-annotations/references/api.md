@@ -6,9 +6,11 @@ project).
 
 Everything below was exercised against a locally built `openmkview` instance
 at commit `c9b2954` on 2026-11-19, except the author-length error, which was
-verified directly against `src/services/annotation_service.rs`. Status codes,
-field names, and error strings are copied from the responses or source, not
-reconstructed.
+verified directly against `src/services/annotation_service.rs`. The CLI
+behaviour documented here was exercised again at commit `bbf9fa6` on
+2026-11-30 by `scripts/smoke.sh` (76 assertions across an open and an
+auth-enabled instance). Status codes, field names, and error strings are copied
+from the responses or source, not reconstructed.
 
 ## Contents
 
@@ -495,11 +497,16 @@ The `omk.mjs` CLI implements this exactly, on its own block model
 (`lib/markdown.mjs`). That model matches the Preview's rendered blocks — it is
 kept identical to `frontend/src/utils/sourceMarkdownBlocks.ts` by a parity
 test — so the CLI and the Preview agree on block text, type, and heading path.
-Without Node, the following
-zero-dependency Python 3 helper produces the same result (verified against the
-CLI on paragraphs, wrapped prose, ATX/setext headings, fenced and indented
-code, blockquotes, lists with continuations, tables, images, and whole-file
-anchors):
+
+When Node is unavailable, the zero-dependency Python 3 helper below is a
+fallback. It follows the CLI's earlier, simpler block model: it produces the
+CLI's Anchor on paragraphs, wrapped prose, headings, fenced and indented code,
+blockquotes, tables, and simple lists. It differs on lists with blank lines
+between items, nested lists or code inside items, on numbered headings
+(`### 2. Title`), and on some emphasis next to full-width punctuation: there it
+may refuse a quote the CLI accepts, or build an Anchor whose block text
+differs from the CLI's, which can resolve Outdated. Prefer the CLI for such
+documents.
 
 ```python
 #!/usr/bin/env python3

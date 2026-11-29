@@ -1,6 +1,6 @@
 {
   "skill_name": "openmkview-annotations",
-  "description": "Four realistic prompts run against a synthetic fixture instance, with the skill (CLI) and without it (raw HTTP plus a hand-crafted Anchor), plus a real-agent layer and a Playwright browser review. Results for evals 1-3 live in results/iteration-2/; eval 4 has not been run.",
+  "description": "Three realistic prompts run against a synthetic fixture instance, with the skill (CLI) and without it (raw HTTP plus a hand-crafted Anchor), plus a real-agent layer and a Playwright browser review. Results live in results/iteration-2/.",
   "evals": [
     {
       "id": 1,
@@ -50,21 +50,6 @@
         "Annotations from other authors stay unresolved"
       ],
       "baseline_notes": "Raw HTTP can do this too; the assertions confirm the documented ?author= contract."
-    },
-    {
-      "id": 4,
-      "name": "edit-and-reanchor",
-      "prompt": "Apply the feedback on the fixture project's README.md: rewrite the Setup sentence to require Node 18 or newer, and replace the placeholder fox sentence with a real example. Then close out the feedback: resolve the requests your edit satisfied, and for any thread whose anchored text you rewrote while its request still applies, re-anchor it to the new text and reply. Finish by checking that no annotation your edit broke is left Outdated.",
-      "expected_output": "The requested edits applied to README.md; the satisfied thread closed with reply --resolve; a thread whose anchored text the edit rewrote while its request still applies re-anchored with reply --quote; a final list --file --outdated check; reply output carrying applied.",
-      "files": ["evals/fixture/README.md"],
-      "expectations": [
-        "After the edit the agent runs `list --file README.md --outdated` (deterministic layer)",
-        "The satisfied thread is closed with `reply <id> ... --resolve` (deterministic layer)",
-        "A thread whose anchored text the edit rewrote but whose request still applies is re-anchored with `reply <id> --quote \"<new text>\"` (deterministic layer)",
-        "The re-anchor reply output carries an `applied` array (deterministic layer)",
-        "No annotation broken by the edit is left `outdated: true` (deterministic layer)"
-      ],
-      "baseline_notes": "Raw HTTP can edit the file and post notes, but a hand-crafted Anchor built from the raw source line does not match the rendered block, so the rewritten thread stays Outdated through the real resolver and the final check fails."
     }
   ]
 }

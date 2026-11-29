@@ -92,7 +92,7 @@ code — branch on the exit code, not on prose.
 | `create --file PATH (--body TEXT \| --body-file PATH) [--quote TEXT] [--author NAME] [--human] [--project P]` | Create a thread, optionally anchored to a quoted span |
 | `reply <id> [--quote TEXT] [--body TEXT \| --body-file PATH] [--resolve \| --undo] [--author NAME] [--human] [--project P]` | Act on one thread: at least one action; steps run re-anchor (`--quote`), reply (`--body` / `--body-file`), resolve/undo (`--resolve` / `--undo`) |
 | `delete <id...> [--project P]` | Delete threads |
-| `batch-resolve ID... --project P [--undo]` | Resolve many in one call |
+| `batch-resolve <id...> --project P [--undo]` | Resolve many in one call |
 | `batch-delete <id...> --project P` | Delete many in one call |
 
 Write identity: writes default to author `agent` with `isAgent: true`, which is
@@ -173,10 +173,11 @@ you turn it into a change and close the thread.
    ```
 
 3. **Do the work** in the project files with your normal tools. The Annotation
-   lives in SQLite, never inside the document, so editing the file is safe. If
-   the edit moves or renames the file, use the app's file operations (the
-   annotation paths migrate); a filesystem move outside the app turns the thread
-   into **Missing File**.
+   lives in SQLite, never inside the document, so editing never damages the
+   annotations; it can, however, leave their Anchors Outdated, which step 4
+   handles. If the edit moves or renames the file, use the app's file
+   operations (the annotation paths migrate); a filesystem move outside the app
+   turns the thread into **Missing File**.
 
 4. **Check what the edit broke.** Your edit can Outdate Anchors on the file:
 
@@ -198,8 +199,10 @@ you turn it into a change and close the thread.
    Annotations broken by someone else's earlier edit are listed for the human
    and are not re-anchored unless asked.
 
-5. **Close the thread** with the reply that answers it, using `reply --resolve`
-   so the reply and the Resolved flag land in one step:
+5. **Close the threads whose Anchors are intact.** Every thread you addressed
+   whose Anchor still locates — so it did not appear in the step 4 check —
+   still needs its reply and Resolved flag; `reply --resolve` does both in one
+   step:
 
    ```bash
    node scripts/omk.mjs reply 7 --body "Clarified the prerequisite in the Setup section (commit abc123)." --resolve --author claude
@@ -294,7 +297,7 @@ or `isAgent` as identity; the instance owner controls who can reach the API.
   project/thread helpers, `client.mjs` config/HTTP/prompts, `commands.mjs`
   dispatch); the whole `scripts/` directory travels with the skill, so only
   Node itself is needed.
-- `evals/` — the fixture project, boot script, four eval prompts, and committed
+- `evals/` — the fixture project, boot script, three eval prompts, and committed
   with/without-skill results; useful as executable examples of both workflows.
 
 ## Ground rules
