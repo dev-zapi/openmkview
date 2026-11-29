@@ -357,16 +357,43 @@ run_mode() {
   [[ "$(jsonq "$batch_delete_json" 'd.deleted')" == "1" ]] || fail "batch-delete count"
   pass "$mode batch-resolve / batch-delete"
 
+  # reply closes a thread in one call: re-anchor, then reply.
+  local requote_json="$mode_root/reply-quote.json"
+  cli reply "$ANNOTATION_ID" --quote "Install the dependencies" \
+    --body "Re-anchored after edit." --author claude >"$requote_json"
+  [[ "$(jsonq "$requote_json" 'JSON.stringify(d.applied)')" == '["re-anchor","reply"]' ]] \
+    || fail "reply --quote --body applied steps"
+  [[ "$(jsonq "$requote_json" 'd.previousSnapshot')" == "development server" ]] \
+    || fail "reply --quote did not report the previous snapshot"
+  [[ "$(jsonq "$requote_json" 'd.notes[d.notes.length-1].body')" == "Re-anchored after edit." ]] \
+    || fail "reply --quote did not append the body"
+  pass "$mode reply --quote re-anchors and replies with applied steps"
+
   # Resolve / filter / undo.
   local resolved_json="$mode_root/resolved.json"
-  cli resolve "$ANNOTATION_ID" >"$resolved_json"
-  [[ "$(jsonq "$resolved_json" 'd.resolved')" == "true" ]] || fail "resolve failed"
+  cli reply "$ANNOTATION_ID" --resolve >"$resolved_json"
+  [[ "$(jsonq "$resolved_json" 'd.resolved')" == "true" ]] || fail "reply --resolve failed"
+  [[ "$(jsonq "$resolved_json" 'JSON.stringify(d.applied)')" == '["resolve"]' ]] \
+    || fail "reply --resolve applied steps"
   cli list --file "$docs/guide.md" --resolved >"$mode_root/resolved-list.json"
   [[ "$(jsonq "$mode_root/resolved-list.json" "d.some(a => a.id === $ANNOTATION_ID)")" == "true" ]] \
     || fail "--resolved filter missed the annotation"
-  cli resolve "$ANNOTATION_ID" --undo >"$mode_root/undone.json"
-  [[ "$(jsonq "$mode_root/undone.json" 'd.resolved')" == "false" ]] || fail "--undo failed"
-  pass "$mode resolve/undo and --resolved filter"
+  cli reply "$ANNOTATION_ID" --undo >"$mode_root/undone.json"
+  [[ "$(jsonq "$mode_root/undone.json" 'd.resolved')" == "false" ]] || fail "reply --undo failed"
+  [[ "$(jsonq "$mode_root/undone.json" 'JSON.stringify(d.applied)')" == '["undo"]' ]] \
+    || fail "reply --undo applied steps"
+  pass "$mode reply --resolve/--undo and --resolved filter"
+
+  # The standalone resolve command is gone; batch-resolve remains.
+  local resolve_gone_status=0
+  set +e
+  cli resolve "$ANNOTATION_ID" >"$mode_root/resolve-gone-out.json" 2>"$mode_root/resolve-gone-err.json"
+  resolve_gone_status=$?
+  set -e
+  [[ "$resolve_gone_status" -ne 0 ]] || fail "resolve should no longer be a command"
+  grep -q "Unknown command: resolve" "$mode_root/resolve-gone-err.json" \
+    || fail "resolve removal message missing"
+  pass "$mode resolve command is gone"
 
   # Whole-file anchor (no --quote) and deletion.
   local whole_json="$mode_root/whole.json"

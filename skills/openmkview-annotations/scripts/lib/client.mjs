@@ -46,6 +46,7 @@ const REVOKED_MESSAGE = 'Tool Session revoked — run omk.mjs init';
 const BOOLEAN_FLAGS = new Set([
   'human',
   'undo',
+  'resolve',
   'resolved',
   'unresolved',
   'orphans',

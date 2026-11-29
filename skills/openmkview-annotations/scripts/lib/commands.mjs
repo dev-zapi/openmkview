@@ -32,6 +32,7 @@ import {
   latestThreadActivity,
   normalizeProject,
   parseTimestamp,
+  planReply,
   projectMatchesFor,
 } from './domain.mjs';
 import { buildAnchorFromMarkdown, parseMarkdownBlocks } from './markdown.mjs';
@@ -314,6 +315,26 @@ function contextWindowFor(row, blocks, radius) {
     }));
 }
 
+/* The API has no single-annotation GET, so a row is found in the management
+ * list of each project. --project narrows the search to one. */
+async function findAnnotation(context, options, id) {
+  const projects =
+    options.project !== undefined
+      ? [await resolveProject(context, options)]
+      : await listProjects(context);
+
+  for (const project of projects) {
+    const rows = await apiGet(
+      context,
+      `/api/annotations/manage?project_id=${project.id}`
+    );
+    const found = rows.find((row) => row.id === id);
+    if (found) return found;
+  }
+
+  throw new Error(`Annotation ${id} not found`);
+}
+
 async function commandShow(context, options) {
   const [rawId] = positionalIds(options);
   if (rawId === undefined) {
@@ -325,39 +346,24 @@ async function commandShow(context, options) {
       ? null
       : parseNonNegativeInt(options.context, '--context');
 
-  const projects = options.project
-    ? [await resolveProject(context, options)]
-    : await listProjects(context);
-
-  for (const project of projects) {
-    const rows = await apiGet(
-      context,
-      `/api/annotations/manage?project_id=${project.id}`
-    );
-    const found = rows.find((row) => row.id === id);
-    if (found) {
-      if (radius !== null) {
-        try {
-          const markdown = await fetchFileContent(
-            context,
-            found.projectId,
-            found.relativePath
-          );
-          found.context = contextWindowFor(
-            found,
-            parseMarkdownBlocks(markdown),
-            radius
-          );
-        } catch {
-          found.context = null;
-        }
-      }
-      output(found);
-      return;
+  const found = await findAnnotation(context, options, id);
+  if (radius !== null) {
+    try {
+      const markdown = await fetchFileContent(
+        context,
+        found.projectId,
+        found.relativePath
+      );
+      found.context = contextWindowFor(
+        found,
+        parseMarkdownBlocks(markdown),
+        radius
+      );
+    } catch {
+      found.context = null;
     }
   }
-
-  throw new Error(`Annotation ${id} not found`);
+  output(found);
 }
 
 /* --body wins over --body-file; "--body-file -" reads all of stdin, which
@@ -406,24 +412,79 @@ async function commandCreate(context, options) {
   output(created);
 }
 
+/* `reply` is the one command that acts on a thread. Steps run in the fixed
+ * order decided by planReply: re-anchor, reply, resolve or undo. Each step is
+ * one request to an existing endpoint; there is no transaction, so on failure
+ * the steps that already took effect are written to stdout before the error,
+ * which lets a caller re-run knowing what is left. */
 async function commandReply(context, options) {
   const [id] = positionalIds(options);
   if (id === undefined) {
-    throw new Error('Usage: omk.mjs reply <id> --body <text> | --body-file <path>');
+    throw new Error(
+      'Usage: omk.mjs reply <id> [--quote TEXT] [--body TEXT | --body-file PATH] [--resolve | --undo] [--project ID|NAME|PATH]'
+    );
   }
-  const body = resolveBody(options);
-  if (body === undefined) throw new Error('--body is required');
 
-  const updated = await apiPost(context, `/api/annotations/${id}/notes`, {
-    body,
-    ...writeIdentity(options),
-  });
+  const steps = planReply(options);
+  // Read the body before touching the server: a bad --body-file must not leave
+  // a re-anchor applied.
+  const body = steps.includes('reply') ? resolveBody(options) : undefined;
 
-  output(updated);
+  const applied = [];
+  let annotation = null;
+  let previousSnapshot;
+
+  for (const step of steps) {
+    try {
+      if (step === 're-anchor') {
+        const found = await findAnnotation(context, options, id);
+        previousSnapshot = found.snapshot;
+        const markdown = await fetchFileContent(
+          context,
+          found.projectId,
+          found.relativePath
+        );
+        const anchor = buildAnchorFromMarkdown(markdown, options.quote);
+        annotation = await apiPut(
+          context,
+          `/api/annotations/${id}/anchor`,
+          { anchor }
+        );
+      } else if (step === 'reply') {
+        annotation = await apiPost(context, `/api/annotations/${id}/notes`, {
+          body,
+          ...writeIdentity(options),
+        });
+      } else {
+        annotation = await apiPut(
+          context,
+          `/api/annotations/${id}/resolved`,
+          { resolved: step === 'resolve' }
+        );
+      }
+    } catch (error) {
+      if (applied.length > 0) {
+        output({
+          applied,
+          annotation,
+          failed: step,
+          error: error.message,
+        });
+      }
+      throw error;
+    }
+    applied.push(step);
+  }
+
+  const result = { ...annotation, applied };
+  if (steps.includes('re-anchor')) {
+    result.previousSnapshot = previousSnapshot ?? null;
+  }
+  output(result);
 }
 
-/* Shared batch cores: the batch branch of resolve/delete and the dedicated
- * batch-* commands hit the same endpoints through one path. */
+/* Shared batch cores: the batch branch of delete and the dedicated batch-*
+ * commands hit the same endpoints through one path. */
 async function batchResolveIds(context, options, ids) {
   const project = await resolveProject(context, options);
   const result = await apiPost(context, '/api/annotations/batch-resolve', {
@@ -441,26 +502,6 @@ async function batchDeleteIds(context, options, ids) {
     ids,
   });
   output(result);
-}
-
-async function commandResolve(context, options) {
-  const ids = positionalIds(options);
-  if (ids.length === 0) throw new Error('Usage: omk.mjs resolve <id...> [--undo]');
-
-  const resolved = !options.undo;
-
-  if (ids.length > 1 && options.project !== undefined) {
-    await batchResolveIds(context, options, ids);
-    return;
-  }
-
-  const results = [];
-  for (const id of ids) {
-    results.push(
-      await apiPut(context, `/api/annotations/${id}/resolved`, { resolved })
-    );
-  }
-  output(ids.length === 1 ? results[0] : results);
 }
 
 async function commandDelete(context, options) {
@@ -508,8 +549,9 @@ ${PROJECTS_USAGE}
   omk.mjs show <id> [--project ID|NAME|PATH] [--context N]
   omk.mjs create --file PATH (--body TEXT | --body-file PATH) [--quote TEXT]
                  [--author NAME] [--human] [--project ID|NAME|PATH]
-  omk.mjs reply <id> (--body TEXT | --body-file PATH) [--author NAME] [--human]
-  omk.mjs resolve <id...> [--undo] [--project ID|NAME|PATH]
+  omk.mjs reply <id> [--quote TEXT] [--body TEXT | --body-file PATH]
+                 [--resolve | --undo] [--author NAME] [--human]
+                 [--project ID|NAME|PATH]
   omk.mjs delete <id...> [--project ID|NAME|PATH]
   omk.mjs batch-resolve <id...> --project ID|NAME|PATH [--undo]
   omk.mjs batch-delete <id...> --project ID|NAME|PATH
@@ -530,6 +572,15 @@ Behavior:
     client-side from rendered text. --quote is matched after whitespace
     normalization against a single block. Without --quote the annotation
     anchors the whole file (one block segment per block).
+  - reply closes a thread in one call. At least one of --quote, --body,
+    --body-file, --resolve, or --undo is required, and --resolve and --undo
+    are mutually exclusive. Steps run in the fixed order re-anchor (--quote),
+    reply (--body / --body-file), then resolve or undo. Each step calls one
+    existing endpoint; the command stops at the first failure. Success output
+    is the Annotation returned by the last step plus "applied" (the steps that
+    ran, in order) and, after a re-anchor, "previousSnapshot". If a later step
+    fails, stdout carries {"applied","annotation","failed","error"} for the
+    steps that took effect, and the usual error goes to stderr.
   - Writes default to author "agent" with isAgent: true. --author sets the
     name; --human sets isAgent: false and defaults the author to "human".
     --body-file PATH (or "-" for stdin) supplies the body when --body is absent.
@@ -572,7 +623,6 @@ const COMMANDS = new Set([
   'show',
   'create',
   'reply',
-  'resolve',
   'delete',
   'batch-resolve',
   'batch-delete',
@@ -623,9 +673,6 @@ async function main(argv) {
       break;
     case 'reply':
       await commandReply(context, options);
-      break;
-    case 'resolve':
-      await commandResolve(context, options);
       break;
     case 'delete':
       await commandDelete(context, options);
