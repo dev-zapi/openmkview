@@ -39,6 +39,7 @@ export {
   parseMarkdownBlocks,
   buildAnchorFromMarkdown,
 } from './lib/markdown.mjs';
+export { anchorIsOutdated } from './lib/anchor.mjs';
 export {
   normalizeProject,
   planReply,

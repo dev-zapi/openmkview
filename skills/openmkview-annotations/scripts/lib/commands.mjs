@@ -36,6 +36,7 @@ import {
   projectMatchesFor,
 } from './domain.mjs';
 import { buildAnchorFromMarkdown, parseMarkdownBlocks } from './markdown.mjs';
+import { anchorIsOutdatedInBlocks } from './anchor.mjs';
 
 /* Project validation reasons arrive in Chinese from the API; the CLI speaks
  * English, so the known cases are translated and anything else passes through
@@ -167,6 +168,11 @@ function assertListFilters(options) {
   if (options.new && options.since !== undefined) {
     throw new Error('Use either --new or --since, not both');
   }
+  if (options.outdated && !options.file) {
+    throw new Error(
+      '--outdated requires --file (the project-wide list is not judged)'
+    );
+  }
 }
 
 function applyResolvedFilter(rows, options) {
@@ -190,6 +196,26 @@ function applyTextFilter(rows, query) {
   });
 }
 
+/* The CLI judges Outdated itself, on the same file the annotations live in.
+ * The file is fetched and parsed once per list; an unreadable file leaves
+ * every row null rather than failing the read, and no rows means no fetch. */
+async function attachOutdated(context, rows, projectId, relativePath) {
+  if (rows.length === 0) return;
+
+  let blocks = null;
+  try {
+    const markdown = await fetchFileContent(context, projectId, relativePath);
+    blocks = parseMarkdownBlocks(markdown);
+  } catch {
+    blocks = null;
+  }
+
+  for (const row of rows) {
+    row.outdated =
+      blocks === null ? null : anchorIsOutdatedInBlocks(blocks, row.anchor);
+  }
+}
+
 async function commandList(context, options) {
   assertListFilters(options);
 
@@ -204,6 +230,7 @@ async function commandList(context, options) {
     });
     if (options.author) query.set('author', options.author);
     rows = await apiGet(context, `/api/annotations?${query}`);
+    await attachOutdated(context, rows, project.id, relativePath);
   } else {
     const query = new URLSearchParams({ project_id: String(project.id) });
     if (options.author) query.set('author', options.author);
@@ -227,6 +254,10 @@ async function commandList(context, options) {
 
   if (options.text !== undefined) {
     filtered = applyTextFilter(filtered, options.text);
+  }
+
+  if (options.outdated) {
+    filtered = filtered.filter((row) => row.outdated === true);
   }
 
   // Only a project-wide, unfiltered read may advance the cursor. --file and
@@ -346,22 +377,29 @@ async function commandShow(context, options) {
       : parseNonNegativeInt(options.context, '--context');
 
   const found = await findAnnotation(context, options, id);
-  if (radius !== null) {
-    try {
-      const markdown = await fetchFileContent(
-        context,
-        found.projectId,
-        found.relativePath
-      );
-      found.context = contextWindowFor(
-        found,
-        parseMarkdownBlocks(markdown),
-        radius
-      );
-    } catch {
-      found.context = null;
-    }
+
+  // The file is fetched and parsed once, whether or not --context asks for a
+  // window. A file that cannot be read leaves both the judgment and the
+  // context null rather than failing the show.
+  let blocks = null;
+  try {
+    const markdown = await fetchFileContent(
+      context,
+      found.projectId,
+      found.relativePath
+    );
+    blocks = parseMarkdownBlocks(markdown);
+  } catch {
+    blocks = null;
   }
+
+  found.outdated =
+    blocks === null ? null : anchorIsOutdatedInBlocks(blocks, found.anchor);
+
+  if (radius !== null) {
+    found.context = blocks === null ? null : contextWindowFor(found, blocks, radius);
+  }
+
   output(found);
 }
 
@@ -558,7 +596,7 @@ Usage:
   omk.mjs login [--url URL] [--username U] [--label L]
 ${PROJECTS_USAGE}
   omk.mjs list [--file PATH] [--project ID|NAME|PATH] [--author A]
-               [--resolved | --unresolved] [--orphans]
+               [--resolved | --unresolved] [--orphans] [--outdated]
                [--new | --since TIMESTAMP] [--text QUERY]
   omk.mjs show <id> [--project ID|NAME|PATH] [--context N]
   omk.mjs create --file PATH (--body TEXT | --body-file PATH) [--quote TEXT]
@@ -627,6 +665,14 @@ Behavior:
     (N >= 0) adds a "context" array with N blocks on each side of every
     anchored block (0 keeps only the anchored blocks; null when the file
     cannot be read).
+  - list --file and show judge each Anchor against the current file and add
+    an "outdated" field: true when the Anchor no longer matches, false when it
+    still does, and null when the file cannot be read (binary, truncated, or
+    any error). This is the CLI's approximation of the Preview's Outdated
+    state, computed on its own block model. list --outdated keeps only the
+    outdated: true rows; it requires --file because judging the project-wide
+    list would mean reading every annotated file, so that list has no
+    "outdated" field at all. show fetches the file once even with --context.
 `;
 
 const COMMANDS = new Set([

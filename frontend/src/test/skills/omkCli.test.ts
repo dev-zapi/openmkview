@@ -1,6 +1,7 @@
 import { buildSourceProjection } from '../../utils/sourceMarkdownBlocks';
 import { hashBlockContent } from '../../utils/blockModel';
 import { resolveAnchor } from '../../utils/anchorResolver';
+import { locateAnchorInSource } from '../../utils/sourceAnchorLocator';
 import { assignBlockAnchors } from '../../utils/annotationBlocks';
 import {
   createMarkdownPipeline,
@@ -24,6 +25,10 @@ interface OmkModule {
     markdown: string,
     quote?: string | null
   ) => { version: number; segments: Record<string, unknown>[] };
+  anchorIsOutdated: (
+    markdown: string,
+    anchor: { version: number; segments: Record<string, unknown>[] } | null
+  ) => boolean;
   writeIdentity: (options: {
     author?: string;
     human?: boolean;
@@ -103,6 +108,165 @@ function expectResolvedInPreview(
   const resolution = resolveAnchor(renderedBlocks(markdown), anchor as never);
   expect(resolution.status).toBe('resolved');
   return resolution;
+}
+
+/* -------------------------------------------------------------------------- *
+ * Outdated judgment parity helpers
+ *
+ * Anchors are built the way the web builds them: a whole-block anchor for a
+ * rendered block, and text anchors cut from its text with the 48 characters
+ * before and after the quote as context. The same anchors are judged against
+ * the fixture and three mutated documents by all three implementations.
+ * -------------------------------------------------------------------------- */
+
+const QUOTE_CONTEXT = 48;
+
+type RenderedBlock = ReturnType<typeof renderedBlocks>[number];
+type TestAnchor = { version: number; segments: Record<string, unknown>[] };
+
+function wholeBlockAnchor(block: RenderedBlock): TestAnchor {
+  return {
+    version: 1,
+    segments: [
+      {
+        kind: 'block',
+        blockHash: block.id,
+        blockText: block.text,
+        blockType: block.type,
+        headingPath: block.headingPath,
+      },
+    ],
+  };
+}
+
+function textAnchors(block: RenderedBlock): TestAnchor[] {
+  const text = block.text;
+  if (text.length === 0) return [];
+
+  const quoteLength = Math.min(12, text.length);
+  const starts = new Set([
+    0,
+    Math.floor((text.length - quoteLength) / 2),
+    text.length - quoteLength,
+  ]);
+  const anchors: TestAnchor[] = [];
+
+  for (const candidate of [...starts].sort((left, right) => left - right)) {
+    let start = candidate;
+    let end = Math.min(text.length, candidate + quoteLength);
+    while (start < end && /\s/.test(text[start])) start += 1;
+    while (end > start && /\s/.test(text[end - 1])) end -= 1;
+    if (start >= end) continue;
+
+    anchors.push({
+      version: 1,
+      segments: [
+        {
+          kind: 'text',
+          blockHash: block.id,
+          blockText: text,
+          blockType: block.type,
+          headingPath: block.headingPath,
+          quote: text.slice(start, end),
+          prefix: text.slice(Math.max(0, start - QUOTE_CONTEXT), start),
+          suffix: text.slice(end, Math.min(text.length, end + QUOTE_CONTEXT)),
+        },
+      ],
+    });
+  }
+
+  return anchors;
+}
+
+interface RawBlockSpan {
+  startLine: number;
+  endLine: number;
+  text: string;
+}
+
+/** Source line spans for the same blocks, in the same order. */
+function rawBlockSpans(markdown: string): RawBlockSpan[] {
+  return buildSourceProjection(markdown)
+    .blocks.filter((block) => block.type !== 'frontmatter')
+    .map(({ startLine, endLine, text }) => ({ startLine, endLine, text }));
+}
+
+/** Replaces one word of the anchored block in the raw Markdown. */
+function replaceOneWord(markdown: string, span: RawBlockSpan): string {
+  const lines = markdown.split(/\r\n?|\n/);
+  const start = span.startLine - 1;
+  const end = span.endLine - 1;
+
+  const replaceFirst = (lineIndex: number, pattern: RegExp): boolean => {
+    const match = pattern.exec(lines[lineIndex]);
+    if (!match) return false;
+    const replacement = match[0] === 'changedword' ? 'otherword' : 'changedword';
+    lines[lineIndex] =
+      lines[lineIndex].slice(0, match.index) +
+      replacement +
+      lines[lineIndex].slice(match.index + match[0].length);
+    return true;
+  };
+
+  // Prefer a word that survives into the rendered text, so the edit actually
+  // touches what the anchor sees; fall back to any word on the raw lines.
+  const tokens = span.text.match(/[\p{L}\p{N}]+/gu) ?? [];
+  for (const token of tokens) {
+    const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    for (let index = start; index <= end; index += 1) {
+      if (lines[index].includes(token) && replaceFirst(index, new RegExp(escaped, 'u'))) {
+        return lines.join('\n');
+      }
+    }
+  }
+
+  for (let index = start; index <= end; index += 1) {
+    if (replaceFirst(index, /[\p{L}\p{N}]+/u)) return lines.join('\n');
+  }
+
+  return markdown;
+}
+
+/** Duplicates the anchored block's raw lines right below themselves. */
+function duplicateBlock(markdown: string, span: RawBlockSpan): string {
+  const lines = markdown.split(/\r\n?|\n/);
+  const start = span.startLine - 1;
+  const end = span.endLine - 1;
+  // A container that renders no annotatable block forces a second block for
+  // constructs that a blank line cannot separate (list items of the same kind,
+  // indented code); it is invisible in all three block models. The trailing
+  // blank line closes the raw HTML block so the duplicate starts fresh.
+  lines.splice(end + 1, 0, '', '<div></div>', '', ...lines.slice(start, end + 1));
+  return lines.join('\n');
+}
+
+/** Removes the anchored block's raw lines. */
+function removeBlock(markdown: string, span: RawBlockSpan): string {
+  const lines = markdown.split(/\r\n?|\n/);
+  lines.splice(span.startLine - 1, span.endLine - span.startLine + 1);
+  return lines.join('\n');
+}
+
+/**
+ * The source span that owns the block. A fenced code block's projection span
+ * covers only its content lines, so the fences are added back for duplication
+ * and removal.
+ */
+function owningSpan(
+  markdown: string,
+  span: RawBlockSpan,
+  type: string
+): RawBlockSpan {
+  if (type !== 'code') return span;
+
+  const lines = markdown.split(/\r\n?|\n/);
+  const fence = /^\s{0,3}(`{3,}|~{3,})/;
+  const before = lines[span.startLine - 2];
+  const after = lines[span.endLine];
+  if (before !== undefined && fence.test(before) && after !== undefined && fence.test(after)) {
+    return { ...span, startLine: span.startLine - 1, endLine: span.endLine + 1 };
+  }
+  return span;
 }
 
 describe('omk.mjs anchor construction', () => {
@@ -628,6 +792,61 @@ describe('omk.mjs block-model parity with the renderer', () => {
     const expected = preview(markdown);
     expect(projection(markdown)).toEqual(expected);
     expect(mirror(markdown)).toEqual(expected);
+  });
+
+  // For every fixture and every rendered block, judge the same Anchors the
+  // web builds against four documents with all three implementations. They
+  // must agree on the boolean: the CLI module, the Source-view locator, and
+  // the Preview resolver over the rendered block model.
+  describe('outdated judgment parity', () => {
+    it.each(fixtures)('$name', ({ markdown }) => {
+      const blocks = renderedBlocks(markdown);
+      const spans = rawBlockSpans(markdown);
+      // The block-model parity assertions above guarantee this alignment; if
+      // it ever breaks, the mutations would silently target the wrong lines.
+      expect(spans).toHaveLength(blocks.length);
+
+      let judgments = 0;
+
+      blocks.forEach((block, index) => {
+        const span = spans[index];
+        const owned = owningSpan(markdown, span, block.type);
+        const documents: Record<string, string> = {
+          unchanged: markdown,
+          replaced: replaceOneWord(markdown, span),
+          duplicated: duplicateBlock(markdown, owned),
+          removed: removeBlock(markdown, owned),
+        };
+        const previews: Record<string, BlockModel[]> = {
+          unchanged: blocks,
+          replaced: renderedBlocks(documents.replaced),
+          duplicated: renderedBlocks(documents.duplicated),
+          removed: renderedBlocks(documents.removed),
+        };
+        const anchors = [wholeBlockAnchor(block), ...textAnchors(block)];
+        const label = `${block.type} ${JSON.stringify(block.text)}`;
+
+        for (const [documentName, document] of Object.entries(documents)) {
+          for (const anchor of anchors) {
+            const fromCli = cli.anchorIsOutdated(document, anchor);
+            const fromSource =
+              locateAnchorInSource(document, anchor as never).status ===
+              'outdated';
+            const fromPreview =
+              resolveAnchor(previews[documentName], anchor as never).status ===
+              'outdated';
+
+            expect(fromCli, `${documentName}: ${label} (source)`).toBe(fromSource);
+            expect(fromCli, `${documentName}: ${label} (preview)`).toBe(
+              fromPreview
+            );
+            judgments += 1;
+          }
+        }
+      });
+
+      expect(judgments).toBeGreaterThan(0);
+    });
   });
 });
 

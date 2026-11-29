@@ -369,6 +369,47 @@ run_mode() {
     || fail "reply --quote did not append the body"
   pass "$mode reply --quote re-anchors and replies with applied steps"
 
+  # Outdated check: break the annotated paragraph outside the app, then let
+  # list --file --outdated and show name it, and reply --quote re-anchor it.
+  node -e 'const fs=require("node:fs");const p=process.argv[1];const s=fs.readFileSync(p,"utf8");fs.writeFileSync(p,s.replace("Install the dependencies","Set up the dependencies"));' "$docs/guide.md"
+
+  local broken_json="$mode_root/list-outdated-broken.json"
+  cli list --file "$docs/guide.md" >"$broken_json"
+  [[ "$(jsonq "$broken_json" "d.some(a => a.id === $ANNOTATION_ID && a.outdated === true)")" == "true" ]] \
+    || fail "broken anchor was not reported outdated"
+  [[ "$(jsonq "$broken_json" 'd.some(a => a.outdated === false)')" == "true" ]] \
+    || fail "healthy anchors should report outdated: false"
+
+  local outdated_json="$mode_root/list-outdated-filtered.json"
+  cli list --file "$docs/guide.md" --outdated >"$outdated_json"
+  [[ "$(jsonq "$outdated_json" "d.length > 0 && d.every(a => a.outdated === true)")" == "true" ]] \
+    || fail "--outdated did not return only outdated rows"
+  [[ "$(jsonq "$outdated_json" "d.some(a => a.id === $ANNOTATION_ID)")" == "true" ]] \
+    || fail "--outdated missed the broken annotation"
+
+  local show_broken="$mode_root/show-outdated.json"
+  cli show "$ANNOTATION_ID" >"$show_broken"
+  [[ "$(jsonq "$show_broken" 'd.outdated === true')" == "true" ]] \
+    || fail "show did not report the broken anchor outdated"
+  pass "$mode list --outdated and show detect a broken anchor"
+
+  local reanchored_json="$mode_root/outdated-reanchored.json"
+  cli reply "$ANNOTATION_ID" --quote "Set up the dependencies" \
+    --body "Re-anchored after the edit." --author claude >"$reanchored_json"
+  [[ "$(jsonq "$reanchored_json" 'JSON.stringify(d.applied)')" == '["re-anchor","reply"]' ]] \
+    || fail "outdated re-anchor applied steps"
+
+  local show_live="$mode_root/show-live.json"
+  cli show "$ANNOTATION_ID" >"$show_live"
+  [[ "$(jsonq "$show_live" 'd.outdated === false')" == "true" ]] \
+    || fail "reply --quote did not clear the outdated state"
+
+  local filtered_live="$mode_root/list-outdated-live.json"
+  cli list --file "$docs/guide.md" --outdated >"$filtered_live"
+  [[ "$(jsonq "$filtered_live" 'd.length === 0')" == "true" ]] \
+    || fail "re-anchored annotation stayed in --outdated"
+  pass "$mode reply --quote clears the outdated state"
+
   # Resolve / filter / undo.
   local resolved_json="$mode_root/resolved.json"
   cli reply "$ANNOTATION_ID" --resolve >"$resolved_json"

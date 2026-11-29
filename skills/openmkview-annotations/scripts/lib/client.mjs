@@ -52,6 +52,7 @@ const BOOLEAN_FLAGS = new Set([
   'orphans',
   'open',
   'new',
+  'outdated',
   'help',
 ]);
 
