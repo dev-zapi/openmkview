@@ -374,6 +374,263 @@ describe('omk.mjs anchor construction', () => {
   });
 });
 
+describe('omk.mjs block-model parity with the renderer', () => {
+  interface ParityModel {
+    type: string;
+    text: string;
+    headingPath: string[];
+  }
+
+  function preview(markdown: string): ParityModel[] {
+    return renderedBlocks(markdown).map(({ type, text, headingPath }) => ({
+      type,
+      text,
+      headingPath,
+    }));
+  }
+
+  function projection(markdown: string): ParityModel[] {
+    return buildSourceProjection(markdown)
+      .blocks.filter((block) => block.type !== 'frontmatter')
+      .map(({ type, text, headingPath }) => ({ type, text, headingPath }));
+  }
+
+  function mirror(markdown: string): ParityModel[] {
+    return cli
+      .parseMarkdownBlocks(markdown)
+      .map(({ type, text, headingPath }) => ({ type, text, headingPath }));
+  }
+
+  // Each fixture pins one construct the renderer defines. The three block
+  // models — the Preview render pass, the frontend projection and the CLI
+  // mirror — must produce the same type, text and heading path for it.
+  const fixtures: { name: string; markdown: string }[] = [
+    {
+      name: 'tight list continuation and sibling item',
+      markdown: ['- aaa', '  bbb', '- ccc', ''].join('\n'),
+    },
+    {
+      name: 'blank line between items makes the list loose',
+      markdown: ['- aaa', '', '- ccc', ''].join('\n'),
+    },
+    {
+      name: 'nested bullets with a soft continuation',
+      markdown: ['- aaa', '  - bbb', '  - ccc', '    ddd', '- eee', ''].join('\n'),
+    },
+    {
+      name: 'same-bullet nested list inside an item',
+      markdown: ['- aaa', '  - bbb', '  * ccc', '- ddd', ''].join('\n'),
+    },
+    {
+      name: 'fenced code directly after the item text',
+      markdown: ['- aaa', '  ```', '  x', '  y', '  ```', '- ccc', ''].join('\n'),
+    },
+    {
+      name: 'fenced code after a blank line inside an item',
+      markdown: ['- aaa', '', '  ```', '  x', '  y', '  ```', '- ccc', ''].join('\n'),
+    },
+    {
+      name: 'indented code inside an item',
+      markdown: ['- aaa', '', '      indented code', '', '- ccc', ''].join('\n'),
+    },
+    {
+      name: 'loose item with several paragraphs',
+      markdown: [
+        '- aaa',
+        '',
+        '  second paragraph',
+        '  continued',
+        '',
+        '  third',
+        '- ccc',
+        '',
+      ].join('\n'),
+    },
+    {
+      name: 'task list checkboxes contribute no text',
+      markdown: ['- [ ] **Step 1: Create** the file', '- [x] done thing', ''].join('\n'),
+    },
+    {
+      name: 'blockquote and heading inside a tight item',
+      markdown: [
+        '- aaa',
+        '  > quoted line',
+        '  > second',
+        '  ### Heading in item',
+        '  text after',
+        '- ccc',
+        '',
+      ].join('\n'),
+    },
+    {
+      name: 'lazy continuation joins the list',
+      markdown: ['- aaa', 'paragraph after list', ''].join('\n'),
+    },
+    {
+      name: 'nested ordered list',
+      markdown: ['1. one', '   1. inner', '   2. inner two', '2. two', ''].join('\n'),
+    },
+    {
+      name: 'blockquote with a heading and soft breaks',
+      markdown: ['> # Title in quote', '> quoted text', '> lazy line', '', '> second paragraph', ''].join(
+        '\n'
+      ),
+    },
+    {
+      name: 'soft and hard breaks add no whitespace',
+      markdown: [
+        'The quick brown',
+        'fox jumps over',
+        'the lazy dog.',
+        '',
+        'text with  ',
+        'hard break and\\',
+        'another hard break',
+        'end',
+        '',
+      ].join('\n'),
+    },
+    {
+      name: 'inline code is verbatim, including angle brackets',
+      markdown: ['Run `npm test` and `AppResult<T>` and `a \\| b` and ``x ` y``.', ''].join('\n'),
+    },
+    {
+      name: 'link labels stay raw and images contribute nothing',
+      markdown: [
+        '[a *link* with `code`](http://x) and ![alt text](pic.png) and before ![i](x) after.',
+        '',
+        '![only image](x.png)',
+        '',
+      ].join('\n'),
+    },
+    {
+      name: 'reference links resolve only with a definition',
+      markdown: [
+        'See [label][ref] and [missing][nope] and [label][].',
+        '',
+        '[ref]: https://example.com/there',
+        '',
+      ].join('\n'),
+    },
+    {
+      name: 'autolinks and raw HTML tags',
+      markdown: [
+        '<https://example.com/a?b=1> and <b>bold</b> <span class="x">spanned</span> <T> <not a tag> <功能描述> and text <!-- comment --> after.',
+        '',
+      ].join('\n'),
+    },
+    {
+      name: 'entities and backslash escapes',
+      markdown: [
+        'AT&amp;T &amp; 5 &lt; 6 &#169; &copy; \\*escaped\\* \\`tick\\`.',
+        '',
+      ].join('\n'),
+    },
+    {
+      name: 'emphasis flanking with Unicode punctuation and unpaired markers',
+      markdown: [
+        '**语言标签显示**：值 and 注意**语言**：值 and 零增长* 和 a * b 和 *paired* and a*b*c and a_b_c and ~one~ ~~two~~.',
+        '',
+      ].join('\n'),
+    },
+    {
+      name: 'tables with escaped pipes and raw link text',
+      markdown: [
+        '| A | B |',
+        '|---|---|',
+        '| `x \\| y` | [l *t*](u) and `code` |',
+        '| *em* | **strong** |',
+        '',
+      ].join('\n'),
+    },
+    {
+      name: 'single-column table',
+      markdown: ['| A |', '|---|', '| value |', ''].join('\n'),
+    },
+    {
+      name: 'numbered heading keeps its number',
+      markdown: ['### 2. Title', ''].join('\n'),
+    },
+    {
+      name: 'multi-line setext heading',
+      markdown: ['text', 'Second setext', '---', '', '# Setext heading', '===', ''].join('\n'),
+    },
+    {
+      name: 'a list interrupts a paragraph; an ordered item starting at 2 does not',
+      markdown: [
+        'text before',
+        '- list interrupting paragraph',
+        '',
+        'paragraph',
+        '2. not a list item continuation',
+        '',
+      ].join('\n'),
+    },
+    {
+      name: 'raw HTML container hides nested blocks and headings',
+      markdown: [
+        '<div align="center">',
+        '',
+        '# Title in div',
+        '',
+        'text in div',
+        '',
+        '</div>',
+        '',
+        '## After',
+        '',
+      ].join('\n'),
+    },
+    {
+      name: 'link reference definitions produce no block',
+      markdown: ['[ref]: https://example.com/there', '', 'After the definition.', ''].join('\n'),
+    },
+    {
+      name: 'tab and space indented code form one block',
+      markdown: ['\ttab indented code after tab line', '', '    4 space code', ''].join('\n'),
+    },
+    {
+      name: 'a tab may follow the list marker',
+      markdown: ['-\titem with tab after marker', '-\tnext', ''].join('\n'),
+    },
+    {
+      name: 'a list item separates indented continuation columns',
+      markdown: ['- key. line one', '    line with two extra', '      line with four extra', ''].join(
+        '\n'
+      ),
+    },
+    {
+      name: 'heading paths use ancestors only, and pop same-level headings',
+      markdown: [
+        '# A',
+        '',
+        '## B',
+        '',
+        'text under B',
+        '',
+        '### C',
+        '',
+        'more',
+        '',
+        '## D',
+        '',
+        'last',
+        '',
+      ].join('\n'),
+    },
+    {
+      name: 'a heading after another heading gets the previous one as ancestor',
+      markdown: ['# One', '', '# Two', '', 'under two', ''].join('\n'),
+    },
+  ];
+
+  it.each(fixtures)('$name', ({ markdown }) => {
+    const expected = preview(markdown);
+    expect(projection(markdown)).toEqual(expected);
+    expect(mirror(markdown)).toEqual(expected);
+  });
+});
+
 describe('omk.mjs write identity', () => {
   it('defaults writes to the agent voice', () => {
     expect(cli.writeIdentity({})).toEqual({ author: 'agent', isAgent: true });
