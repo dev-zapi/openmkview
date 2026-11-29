@@ -318,10 +318,9 @@ function contextWindowFor(row, blocks, radius) {
 /* The API has no single-annotation GET, so a row is found in the management
  * list of each project. --project narrows the search to one. */
 async function findAnnotation(context, options, id) {
-  const projects =
-    options.project !== undefined
-      ? [await resolveProject(context, options)]
-      : await listProjects(context);
+  const projects = options.project
+    ? [await resolveProject(context, options)]
+    : await listProjects(context);
 
   for (const project of projects) {
     const rows = await apiGet(
@@ -418,17 +417,32 @@ async function commandCreate(context, options) {
  * the steps that already took effect are written to stdout before the error,
  * which lets a caller re-run knowing what is left. */
 async function commandReply(context, options) {
-  const [id] = positionalIds(options);
-  if (id === undefined) {
+  const ids = positionalIds(options);
+  if (ids.length === 0) {
     throw new Error(
       'Usage: omk.mjs reply <id> [--quote TEXT] [--body TEXT | --body-file PATH] [--resolve | --undo] [--project ID|NAME|PATH]'
     );
   }
+  // `resolve` used to take several ids; replying to several threads in one
+  // call is a different operation, so point the caller at batch-resolve.
+  if (ids.length > 1) {
+    throw new Error(
+      'reply acts on one annotation — use batch-resolve for several threads'
+    );
+  }
+  const [id] = ids;
 
   const steps = planReply(options);
-  // Read the body before touching the server: a bad --body-file must not leave
-  // a re-anchor applied.
+  // Read and validate the body before touching the server: a bad --body-file
+  // or a blank body must not leave an earlier re-anchor applied. The server
+  // trims the body and rejects an empty one, so fail here instead.
   const body = steps.includes('reply') ? resolveBody(options) : undefined;
+  if (
+    steps.includes('reply') &&
+    (typeof body !== 'string' || body.trim() === '')
+  ) {
+    throw new Error('Note body must not be blank');
+  }
 
   const applied = [];
   let annotation = null;

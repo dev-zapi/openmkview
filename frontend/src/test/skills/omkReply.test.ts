@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -463,6 +464,83 @@ describe('reply command', () => {
       applied: ['re-anchor'],
       previousSnapshot: 'Old snapshot',
     });
+  });
+
+  it('stops at a failed resolve and reports both applied steps', async () => {
+    stubFetch(handlerFor({ fail: 'resolve' }));
+
+    await expect(
+      runMain([
+        'reply',
+        '7',
+        '--quote',
+        'Second paragraph.',
+        '--body',
+        'Done.',
+        '--resolve',
+      ])
+    ).rejects.toThrow('resolve failed');
+
+    expect(callSequence()).toEqual([
+      'GET /api/projects',
+      'GET /api/annotations/manage',
+      'GET /api/files/content',
+      'PUT /api/annotations/7/anchor',
+      'POST /api/annotations/7/notes',
+      'PUT /api/annotations/7/resolved',
+    ]);
+    expect(stdoutJson()).toEqual({
+      applied: ['re-anchor', 'reply'],
+      annotation: expect.objectContaining({ marker: 'after-reply' }),
+      failed: 'resolve',
+      error: 'resolve failed',
+    });
+    expect(stderrJson()).toEqual({ error: 'resolve failed' });
+  });
+
+  it('rejects more than one id before any request', async () => {
+    stubFetch(handlerFor());
+
+    await expect(runMain(['reply', '7', '8', '--resolve'])).rejects.toThrow(
+      /batch-resolve/
+    );
+    expect(fetchCalls).toEqual([]);
+    expect(stdout.join('')).toBe('');
+  });
+
+  it('rejects a blank body before re-anchoring', async () => {
+    stubFetch(handlerFor());
+
+    await expect(
+      runMain(['reply', '7', '--quote', 'Second paragraph.', '--body', '   '])
+    ).rejects.toThrow(/body must not be blank/);
+    expect(fetchCalls).toEqual([]);
+    expect(stdout.join('')).toBe('');
+  });
+
+  it('fails on a missing --body-file before any request', async () => {
+    stubFetch(handlerFor());
+    const directory = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'omk-reply-body-')
+    );
+    const missing = path.join(directory, 'missing.txt');
+
+    try {
+      await expect(
+        runMain([
+          'reply',
+          '7',
+          '--quote',
+          'Second paragraph.',
+          '--body-file',
+          missing,
+        ])
+      ).rejects.toThrow(/Cannot read --body-file/);
+      expect(fetchCalls).toEqual([]);
+      expect(stdout.join('')).toBe('');
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it('rejects an empty plan before any request', async () => {
