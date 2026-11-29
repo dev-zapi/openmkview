@@ -108,6 +108,10 @@ _Avoid_: stale, orphan, broken, 失效批注
 The state of an Annotation whose stored path no longer exists in its Registered Project, typically after the file was deleted or moved outside the app. The Annotation is retained in SQLite and stays reachable from the management panel; it is not Outdated because its Anchor cannot be evaluated without the file.
 _Avoid_: orphan, orphaned row, path-orphaned, orphaned annotation
 
+**Trace**:
+The estimated location of an Outdated Annotation in the document: roughly where its Anchor used to attach, kept visible so the reader can return to the original place and read the thread. Derived from the Anchor's surviving context while the surrounding content still matches, otherwise taken from the position recorded with the Annotation. Advisory by definition — a Trace never resolves an Anchor, never makes an Outdated Annotation Active, and is always presented as an estimate, unlike a highlight. An Outdated Annotation without a Trace is listed only.
+_Avoid_: approximate position, estimated location, ghost highlight, 位置提示, 估算位置
+
 **Reply**:
 A note appended to an Annotation's thread after its first note, ordered by time. The thread is the human↔agent exchange surface: each Reply carries its own Authorship, so the two voices are distinguishable turn by turn.
 _Avoid_: response, follow-up comment, message
