@@ -109,6 +109,21 @@ test.describe('document drift', () => {
     ).toBeVisible();
     await expect(column.getByText('Doomed note')).toBeVisible();
 
+    const outdatedItem = column.locator('.annotation-column-item.outdated');
+    const entryBox = await outdatedItem.locator('.annotation-column-entry').boundingBox();
+    const outdatedBox = await outdatedItem.locator('.annotation-outdated').boundingBox();
+    const replyBox = await outdatedItem.getByRole('textbox', { name: 'Reply body' }).boundingBox();
+    const replyButtonBox = await outdatedItem.getByRole('button', { name: 'Reply', exact: true }).boundingBox();
+    const itemBox = await outdatedItem.boundingBox();
+    expect(entryBox).not.toBeNull();
+    expect(outdatedBox).not.toBeNull();
+    expect(replyBox).not.toBeNull();
+    expect(replyButtonBox).not.toBeNull();
+    expect(itemBox).not.toBeNull();
+    expect(outdatedBox!.y).toBeGreaterThanOrEqual(entryBox!.y + entryBox!.height + 8);
+    expect(replyButtonBox!.y).toBeGreaterThanOrEqual(replyBox!.y + replyBox!.height + 6);
+    expect(replyButtonBox!.y + replyButtonBox!.height).toBeLessThanOrEqual(itemBox!.y + itemBox!.height);
+
     // Hiding highlights is a reading-mode preference only: the independent
     // column must keep reporting Outdated status.
     await page.getByRole('button', { name: 'Hide annotations' }).click();

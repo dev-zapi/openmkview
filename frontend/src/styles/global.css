@@ -1880,11 +1880,18 @@
 }
 
 .annotation-reply {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   margin-top: 4px;
 }
 
+.annotation-reply .annotation-composer-input {
+  display: block;
+}
+
 .annotation-reply .annotation-popover-actions {
-  margin-top: 6px;
+  margin-top: 0;
 }
 
 .annotation-jump-target {
