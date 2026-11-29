@@ -57,11 +57,14 @@ describe('sourceAnchorLocator utils', () => {
   });
 
   it('locates a whitespace-drifted quote spanning source lines', () => {
+    // The renderer is given `breaks: true`, so a soft break adds no space. The
+    // space between "quick" and "brown" comes from the leading whitespace of
+    // the continuation line, which the renderer collapses to one space.
     const markdown = [
       '# Source Echo',
       '',
       'The   quick',
-      'brown fox jumps over the lazy dog.',
+      '  brown fox jumps over the lazy dog.',
       '',
     ].join('\n');
 
