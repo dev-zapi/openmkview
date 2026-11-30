@@ -445,8 +445,9 @@ test.describe('Expanded Table visual inheritance', () => {
         ':scope th, :scope td { color: rgb(7, 123, 231) !important; border-color: rgb(5, 4, 3) !important; }',
         ':scope th { background-color: rgb(9, 8, 7) !important; }',
         ':scope th, :scope td { white-space: nowrap !important; }',
-        ':scope table { width: 100% !important; table-layout: fixed !important; }',
+        ':scope table { width: 100% !important; max-width: none !important; table-layout: fixed !important; }',
         ':scope thead th { position: static !important; }',
+        ':scope { position: fixed !important; inset: 0 !important; overflow: hidden !important; }',
       ].join('\n'),
     );
 

@@ -53,6 +53,9 @@
    headers. The scrolling container itself lives outside the Markdown view, so
    custom CSS cannot touch its overflow either. */
 .expanded-table-content .expanded-table-markdown {
+  position: static !important;
+  width: auto !important;
+  max-width: none !important;
   overflow: visible !important;
 }
 
