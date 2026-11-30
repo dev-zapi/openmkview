@@ -722,6 +722,35 @@ describe('sourceAnchorLocator utils', () => {
       expect(location).toEqual({ status: 'outdated', snapshot: 'every step' });
     });
 
+    it('does not jump to a repeated passage when the quote survives next to an edit', () => {
+      // Scoring picks the repeated block because the edit breaks the prefix
+      // right next to the quote; the block witness rejects it (overlap 0.538,
+      // no containment), so it is Outdated rather than relocated.
+      const markdown = [
+        '# Guide',
+        '',
+        'The deployment guide describes every step in detail.',
+        '',
+        '## Summary',
+        '',
+        'Intro. Our summary repeats: deployment guide explains every step in detail with examples.',
+        '',
+      ].join('\n');
+
+      const location = locateAnchorInSource(
+        markdown,
+        anchor(
+          textSegment('every step', {
+            prefix: 'The deployment guide explains ',
+            suffix: ' in detail.',
+            blockText: 'The deployment guide explains every step in detail.',
+          })
+        )
+      );
+
+      expect(location).toEqual({ status: 'outdated', snapshot: 'every step' });
+    });
+
     it('reports Outdated when the annotated sentence moved to another paragraph', () => {
       const markdown = [
         '# Notes',

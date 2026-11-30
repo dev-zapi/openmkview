@@ -638,6 +638,34 @@ describe('anchorResolver utils', () => {
       expect(resolution).toEqual({ status: 'outdated', snapshot: 'every step' });
     });
 
+    it('does not jump to a repeated passage when the quote survives next to an edit', () => {
+      // The edit breaks the prefix right next to the quote, while the other
+      // block keeps more of the stored context, so scoring picks the repeated
+      // block (scores: edited 187, repeated 475). Its tokens are not a superset
+      // of the stored block's, so the block witness is what rejects it:
+      // overlap 0.538 < 0.6 and the block neither contains nor is contained.
+      const stored = block('blk-stale', 'The deployment guide explains every step in detail.');
+      const edited = block(
+        'blk-edited',
+        'The deployment guide describes every step in detail.'
+      );
+      const repeated = block(
+        'blk-repeated',
+        'Intro. Our summary repeats: deployment guide explains every step in detail with examples.'
+      );
+      const resolution = resolveAnchor(
+        [edited, repeated],
+        textAnchor(
+          textSegment(stored, 'every step', {
+            prefix: 'The deployment guide explains ',
+            suffix: ' in detail.',
+          })
+        )
+      );
+
+      expect(resolution).toEqual({ status: 'outdated', snapshot: 'every step' });
+    });
+
     it('reports Outdated when the annotated sentence moved to another paragraph', () => {
       const stored = block(
         'blk-stale',
