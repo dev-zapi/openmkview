@@ -1,13 +1,17 @@
 /* The shared DialogContent supplies the fixed modal shell, motion, overlay,
-   focus trap, and close behavior. This dialog only adjusts its box so the
-   copied table can scroll independently while the header stays visible. The
-   doubled class outranks the primitive's utility classes deterministically. */
+   focus trap, and close behavior. This dialog adjusts its box so the copied
+   table keeps its intrinsic width, is capped by the viewport with gutters, and
+   scrolls inside a single content region. The doubled class outranks the
+   primitive's utility classes deterministically. */
 .expanded-table-dialog.expanded-table-dialog {
   display: flex;
   flex-direction: column;
-  width: fit-content;
+  /* Shrink to the table's intrinsic width, then clamp by the viewport. Using
+     max-content (not fit-content) avoids the 50% available width implied by
+     the primitive's left:50% positioning. */
+  width: max-content;
   max-width: calc(100vw - 48px);
-  max-height: calc(100vh - 96px);
+  max-height: calc(var(--app-height, 100vh) - 48px);
   padding: 0;
   overflow: hidden;
 }
@@ -25,23 +29,55 @@
   color: var(--color-text-h);
 }
 
+/* The table content area is the only scrolling region. Both axes scroll here,
+   so the dialog header and close action never move out of reach. */
 .expanded-table-content {
+  flex: 1 1 auto;
   min-height: 0;
-  padding: 16px;
   overflow: auto;
+  overscroll-behavior: contain;
 }
 
+/* Padding sits on an inner surface so the scrollable overflow includes both
+   table edges. No top padding keeps the sticky header flush with the
+   scrollport. */
+.expanded-table-table {
+  padding: 0 16px 16px;
+}
+
+/* Structural invariants. These are independent of the body Table Wrapping
+   preference and of visual custom styles: the copied table keeps intrinsic,
+   shrink-to-fit sizing and normal cell wrapping, while unbreakable content
+   overflows into the content area's horizontal scrolling. */
 .expanded-table-content table {
+  width: auto !important;
+  max-width: 100% !important;
+  table-layout: auto !important;
   margin: 0;
+}
+
+.expanded-table-content th,
+.expanded-table-content td {
+  white-space: var(--md-table-white-space, normal) !important;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+
+/* Column headers stay visible while tall tables scroll vertically. */
+.expanded-table-content thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--color-bg-subtle);
 }
 
 @media (max-width: 768px) {
   .expanded-table-dialog.expanded-table-dialog {
     max-width: calc(100vw - 24px);
-    max-height: calc(100vh - 48px);
+    max-height: calc(var(--app-height, 100vh) - 24px);
   }
 
-  .expanded-table-content {
-    padding: 8px;
+  .expanded-table-table {
+    padding: 0 8px 8px;
   }
 }

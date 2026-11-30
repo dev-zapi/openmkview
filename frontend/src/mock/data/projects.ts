@@ -89,6 +89,12 @@ export const mockFileTree: FileNode[] = [
             isFolder: false,
           },
           {
+            id: '/src/pages/tables.md',
+            name: 'tables.md',
+            path: '/src/pages/tables.md',
+            isFolder: false,
+          },
+          {
             id: '/src/pages/about.md',
             name: 'about.md',
             path: '/src/pages/about.md',

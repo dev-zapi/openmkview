@@ -1009,7 +1009,12 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
       const wrapper = document.createElement('div');
       wrapper.className = 'table-wrapper';
       table.parentNode?.insertBefore(wrapper, table);
-      wrapper.appendChild(table);
+
+      // The action row sits outside the horizontal scroll container so it
+      // stays put while a wide table scrolls underneath.
+      const scroll = document.createElement('div');
+      scroll.className = 'table-scroll';
+      scroll.appendChild(table);
 
       const actionRow = document.createElement('div');
       actionRow.className = 'table-action-row';
@@ -1029,7 +1034,8 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
       });
 
       actionRow.appendChild(expandButton);
-      wrapper.insertBefore(actionRow, table);
+      wrapper.appendChild(actionRow);
+      wrapper.appendChild(scroll);
     }
   };
 
