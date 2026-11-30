@@ -178,6 +178,41 @@ test.describe('Expanded Table fits content to the viewport', () => {
     expect(closeBox.x + closeBox.width).toBeLessThanOrEqual(page.viewportSize()!.width);
   });
 
+  test('raw HTML table without thead keeps its first-row headers sticky', async ({ page }) => {
+    const dialog = await openExpanded(page, 'Raw one');
+    const content = expandedContent(dialog);
+    const contentBox = await boxOf(content);
+    const metrics = await scrollMetrics(content);
+    expect(metrics.scrollHeight).toBeGreaterThan(metrics.clientHeight + 100);
+
+    const table = dialog.getByRole('table');
+    const headerCell = table.locator('th').first();
+    // Semantic author header cells with no thead must still stick.
+    expect(await headerCell.evaluate((element) => getComputedStyle(element).position)).toBe(
+      'sticky',
+    );
+
+    const bodyRow = table.locator('tr').nth(1);
+    const bodyBefore = await boxOf(bodyRow);
+
+    await content.evaluate((element) => {
+      element.scrollTop = 400;
+    });
+
+    await expect
+      .poll(async () => {
+        const box = await headerCell.boundingBox();
+        return box ? Math.round(box.y) : 9999;
+      })
+      .toBeLessThanOrEqual(Math.round(contentBox.y + 2));
+
+    const headerAfter = await boxOf(headerCell);
+    expect(Math.abs(headerAfter.y - contentBox.y)).toBeLessThanOrEqual(3);
+    // The body row scrolls up while the header stays pinned to the top.
+    const bodyAfter = await boxOf(bodyRow);
+    expect(bodyAfter.y).toBeLessThan(bodyBefore.y - 100);
+  });
+
   test('tall table scrolls vertically with a sticky header and visible chrome', async ({
     page,
   }) => {

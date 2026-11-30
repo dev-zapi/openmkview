@@ -6,6 +6,12 @@ const expandedTableFixtureRows = Array.from(
   { length: 60 },
   (_, index) => `| Tall row ${index + 1} | Tall value ${index + 1} |`,
 );
+// Raw author HTML whose header cells live in the first row without a
+// semantic `<thead>`; the browser parses them into an implicit tbody.
+const expandedTableRawRows = Array.from(
+  { length: 40 },
+  (_, index) => `<tr><td>Raw row ${index + 1}</td><td>Raw value ${index + 1}</td></tr>`,
+);
 const expandedTableFixtureContent = [
   '# Expanded Table geometry fixture',
   '',
@@ -39,6 +45,13 @@ const expandedTableFixtureContent = [
   '| Tall one | Tall two |',
   '| --- | --- |',
   ...expandedTableFixtureRows,
+  '',
+  '## Raw header table',
+  '',
+  '<table>',
+  '<tr><th>Raw one</th><th>Raw two</th></tr>',
+  ...expandedTableRawRows,
+  '</table>',
   '',
 ].join('\n');
 
