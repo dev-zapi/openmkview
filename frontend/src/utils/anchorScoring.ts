@@ -44,7 +44,7 @@ export const GROWN_CONTEXT_CHARS = 24;
  * its own token so a CJK paragraph counts overlap per character, matching how
  * Latin text counts per word.
  */
-const TOKEN_PATTERN = /[㐀-䶿一-鿿豈-﫿぀-ヿ가-힯]|[\p{L}\p{N}]+/gu;
+const TOKEN_PATTERN = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]|[\p{L}\p{N}]+/gu;
 
 function tokenCounts(text: string): Map<string, number> {
   const counts = new Map<string, number>();
