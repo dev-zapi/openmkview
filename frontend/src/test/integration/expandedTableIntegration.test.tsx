@@ -116,7 +116,7 @@ function tableTextAnnotation(id: number, quote: string): Annotation {
         {
           kind: 'text',
           blockHash: 'blk-table',
-          blockText: 'NameStatusAlphaReadyBetaDone',
+          blockText: 'Name Status Alpha Ready Beta Done',
           blockType: 'table',
           headingPath: ['Report'],
           quote,
