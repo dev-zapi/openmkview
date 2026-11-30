@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, waitFor, fireEvent } from '@solidjs/testing-library';
 import MarkdownView from '../../components/MarkdownView';
+import type { Annotation } from '../../types';
+
+global.fetch = vi.fn();
 
 const TABLE = ['# Report', '', '| Name | Status |', '| --- | --- |', '| Alpha | Ready |', '| Beta | Done |', ''].join('\n');
 
@@ -23,10 +26,45 @@ function expandedTableDialog(): HTMLElement | null {
   );
 }
 
+function jsonResponse(value: unknown): Response {
+  return { ok: true, json: async () => value } as unknown as Response;
+}
+
+function tableTextAnnotation(id: number, quote: string): Annotation {
+  return {
+    id,
+    projectId: 1,
+    relativePath: 'report.md',
+    anchor: {
+      version: 1,
+      segments: [
+        {
+          kind: 'text',
+          blockHash: 'blk-table',
+          blockText: 'NameStatusAlphaReadyBetaDone',
+          blockType: 'table',
+          headingPath: ['Report'],
+          quote,
+          prefix: '',
+          suffix: '',
+        },
+      ],
+    },
+    snapshot: null,
+    resolved: false,
+    createdAt: '2026-01-01 00:00:00',
+    updatedAt: '2026-01-01 00:00:00',
+    notes: [],
+  };
+}
+
 describe('Expanded Table in Markdown Preview', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks();
     localStorage.clear();
+    (global.fetch as any).mockReset();
+    const { annotationStore } = await import('../../stores/annotationStore');
+    annotationStore.reset();
   });
 
   it('offers a focusable icon-only Expand table action outside the table', async () => {
@@ -68,5 +106,45 @@ describe('Expanded Table in Markdown Preview', () => {
     expect(dialog.querySelector('img')?.getAttribute('alt')).toBe('logo');
     // Text in the dialog stays selectable rather than being an image-only copy.
     expect(dialog.querySelector('table')).toBeTruthy();
+  });
+
+  it('omits search and annotation highlights but keeps their text', async () => {
+    (global.fetch as any).mockResolvedValue(jsonResponse([tableTextAnnotation(7, 'Alpha')]));
+    const { annotationStore } = await import('../../stores/annotationStore');
+    await annotationStore.load(1, 'report.md');
+
+    const { container } = render(() => (
+      <MarkdownView
+        content={TABLE}
+        theme="light"
+        searchQuery="Alpha"
+        projectId={1}
+        currentFilePath="report.md"
+      />
+    ));
+
+    // Both transient layers exist in the body before expansion.
+    await waitFor(() => {
+      expect(container.querySelector('mark[data-search-highlight]')).toBeTruthy();
+      expect(container.querySelector('mark[data-annotation-highlight]')).toBeTruthy();
+    });
+
+    fireEvent.click(container.querySelector('button[aria-label="Expand table"]')!);
+
+    await waitFor(() => expect(expandedTableDialog()).toBeTruthy());
+    const dialog = expandedTableDialog()!;
+
+    expect(dialog.textContent).toContain('Alpha');
+    expect(dialog.querySelector('mark')).toBeNull();
+    expect(dialog.querySelector('[data-search-highlight]')).toBeNull();
+    expect(dialog.querySelector('[data-annotation-highlight]')).toBeNull();
+    expect(dialog.querySelector('[data-annotation-id]')).toBeNull();
+    expect(dialog.querySelector('.annotation-marker')).toBeNull();
+    // Read-only: no editing or Annotation actions, only the shared close action.
+    expect(dialog.querySelector('textarea, input')).toBeNull();
+    const actionNames = Array.from(dialog.querySelectorAll('button')).map(
+      (button) => button.getAttribute('aria-label') || button.textContent?.trim()
+    );
+    expect(actionNames).toEqual(['Close']);
   });
 });
