@@ -774,4 +774,27 @@ describe('Expanded Table visual settings', () => {
     expect(document.documentElement.getAttribute('data-table-density')).toBe('large');
     expect(document.documentElement.getAttribute('data-table-wrap')).toBe('nowrap');
   });
+
+  it('preserves column alignment attributes from the body table', async () => {
+    const aligned = [
+      '# Aligned',
+      '',
+      '| Left | Center | Right |',
+      '| :--- | :---: | ---: |',
+      '| l | c | r |',
+      '',
+    ].join('\n');
+    const { container } = render(() => <MarkdownView content={aligned} theme="light" />);
+    const dialog = await openFirstExpandedTable(container);
+
+    const bodyAlignments = Array.from(
+      container.querySelectorAll('.table-wrapper tbody td')
+    ).map((cell) => cell.getAttribute('align'));
+    const dialogAlignments = Array.from(dialog.querySelectorAll('tbody td')).map((cell) =>
+      cell.getAttribute('align')
+    );
+
+    expect(bodyAlignments).toEqual(['left', 'center', 'right']);
+    expect(dialogAlignments).toEqual(bodyAlignments);
+  });
 });

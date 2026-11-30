@@ -325,3 +325,220 @@ test.describe('Expanded Table on a narrow mobile viewport', () => {
     expect(metrics.scrollHeight).toBeGreaterThan(metrics.clientHeight + 100);
   });
 });
+
+/** Toggle the theme control programmatically until the app paints dark. */
+async function ensureDarkTheme(page: Page) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const dark = await page
+      .locator('html')
+      .evaluate((element) => element.classList.contains('dark-theme'));
+    if (dark) return;
+    await page.evaluate(() =>
+      document.querySelector<HTMLButtonElement>('button[title^="Theme:"]')?.click(),
+    );
+    await page.waitForTimeout(120);
+  }
+  throw new Error('could not switch the app to the dark theme');
+}
+
+/** Mirror applyCustomStylesheet: one scoped style element, appended last. */
+async function injectCustomStylesheet(page: Page, css: string) {
+  await page.evaluate((body) => {
+    let element = document.getElementById('omkv-custom-stylesheet') as HTMLStyleElement | null;
+    if (!element) {
+      element = document.createElement('style');
+      element.id = 'omkv-custom-stylesheet';
+    }
+    document.head.appendChild(element);
+    element.textContent = `@scope (.markdown-view) {\n${body}\n}`;
+  }, css);
+}
+
+test.describe('Expanded Table visual inheritance', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openFixture(page);
+  });
+
+  test('carries Markdown typography, theme, and Table Density into the dialog and updates live', async ({
+    page,
+  }) => {
+    const dialog = await openExpanded(page, 'Narrow A');
+    const dialogView = dialog.locator('.markdown-view');
+    const bodyView = page.locator('.markdown-view').first();
+
+    // The copied table sits in a real Markdown-view context, themed like the body.
+    await expect(dialogView).toHaveCount(1);
+    expect(await dialogView.getAttribute('data-theme')).toBe(
+      await bodyView.getAttribute('data-theme'),
+    );
+    expect(await dialogView.evaluate((element) => getComputedStyle(element).fontFamily)).toBe(
+      await bodyView.evaluate((element) => getComputedStyle(element).fontFamily),
+    );
+
+    // Table Density is inherited, not snapshotted: changing it repaints the
+    // open dialog's cells.
+    const cell = dialog.getByRole('cell', { name: 'tiny' });
+    const paddingFor = () =>
+      cell.evaluate((element) => parseFloat(getComputedStyle(element).paddingTop));
+    const mediumPadding = await paddingFor();
+    await page.evaluate(() =>
+      document.documentElement.setAttribute('data-table-density', 'large'),
+    );
+    await expect.poll(paddingFor).toBeGreaterThan(mediumPadding);
+    const largePadding = await paddingFor();
+    await page.evaluate(() =>
+      document.documentElement.setAttribute('data-table-density', 'small'),
+    );
+    await expect.poll(paddingFor).toBeLessThan(largePadding);
+
+    // Markdown typography is inherited live while the dialog stays open.
+    await page.evaluate(() =>
+      document.documentElement.style.setProperty('--markdown-size', '21px'),
+    );
+    await expect
+      .poll(() => dialogView.evaluate((element) => getComputedStyle(element).fontSize))
+      .toBe('21px');
+
+    // A theme change repaints the dialog's theme context without closing it.
+    await ensureDarkTheme(page);
+    await expect(dialogView).toHaveAttribute('data-theme', 'dark');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('table')).toBeVisible();
+    await expect(dialog).toContainText('tiny');
+  });
+
+  test('preserves column alignment and its rendered presentation from the body table', async ({
+    page,
+  }) => {
+    const wrapper = page
+      .locator('.markdown-view .table-wrapper')
+      .filter({ hasText: 'Align center' })
+      .first();
+    const bodyCells = wrapper.locator('tbody td');
+    const attributeOf = (cells: Locator) =>
+      cells.evaluateAll((items) => items.map((item) => item.getAttribute('align')));
+    const textAlignOf = (cells: Locator) =>
+      cells.evaluateAll((items) => items.map((item) => getComputedStyle(item).textAlign));
+
+    const bodyAttributes = await attributeOf(bodyCells);
+    const bodyTextAligns = await textAlignOf(bodyCells);
+    expect(bodyAttributes).toEqual(['left', 'center', 'right']);
+
+    await wrapper.getByRole('button', { name: 'Expand table' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Expanded table' });
+    await expect(dialog).toBeVisible();
+    const dialogCells = dialog.locator('tbody td');
+
+    expect(await attributeOf(dialogCells)).toEqual(bodyAttributes);
+    expect(await textAlignOf(dialogCells)).toEqual(bodyTextAligns);
+  });
+
+  test('Custom Stylesheet visuals apply inside the dialog, stay out of the shell, and cannot defeat layout invariants', async ({
+    page,
+  }) => {
+    // Representative user stylesheet: visual colors plus deliberate attempts
+    // to stretch and nowrap the table and unstick the header.
+    await injectCustomStylesheet(
+      page,
+      [
+        ':scope th, :scope td { color: rgb(7, 123, 231) !important; border-color: rgb(5, 4, 3) !important; }',
+        ':scope th { background-color: rgb(9, 8, 7) !important; }',
+        ':scope th, :scope td { white-space: nowrap !important; }',
+        ':scope table { width: 100% !important; table-layout: fixed !important; }',
+        ':scope thead th { position: static !important; }',
+      ].join('\n'),
+    );
+
+    // The scoped stylesheet must not reach application-shell elements.
+    const shellColor = await page.evaluate(() => {
+      const sentinel = document.createElement('div');
+      sentinel.id = 'custom-css-shell-sentinel';
+      sentinel.textContent = 'sentinel';
+      document.body.appendChild(sentinel);
+      const color = getComputedStyle(sentinel).color;
+      sentinel.remove();
+      return color;
+    });
+    expect(shellColor).not.toBe('rgb(7, 123, 231)');
+
+    // Visual inheritance: custom colors reach the expanded table.
+    const wide = await openExpanded(page, 'Wide one');
+    const expandedCell = wide.getByRole('cell', { name: /This long sentence/ });
+    expect(await expandedCell.evaluate((element) => getComputedStyle(element).color)).toBe(
+      'rgb(7, 123, 231)',
+    );
+    expect(
+      await expandedCell.evaluate((element) => getComputedStyle(element).borderColor),
+    ).toBe('rgb(5, 4, 3)');
+    expect(
+      await wide
+        .getByRole('columnheader')
+        .first()
+        .evaluate((element) => getComputedStyle(element).backgroundColor),
+    ).toBe('rgb(9, 8, 7)');
+
+    // Structural invariants survive the custom rules: auto table layout,
+    // normal wrapping, sticky headers, and the #58 width cap.
+    const table = wide.getByRole('table');
+    expect(await table.evaluate((element) => getComputedStyle(element).tableLayout)).toBe('auto');
+    expect(await expandedCell.evaluate((element) => getComputedStyle(element).whiteSpace)).toBe(
+      'normal',
+    );
+    expect(
+      await table
+        .locator('thead th')
+        .first()
+        .evaluate((element) => getComputedStyle(element).position),
+    ).toBe('sticky');
+
+    const content = expandedContent(wide);
+    const metrics = await scrollMetrics(content);
+    expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 2);
+
+    const viewport = page.viewportSize()!;
+    const dialogBox = await boxOf(wide);
+    expect(dialogBox.x).toBeGreaterThanOrEqual(23);
+    expect(dialogBox.x + dialogBox.width).toBeLessThanOrEqual(viewport.width - 23);
+    expect(Math.abs(dialogBox.width - (viewport.width - 48))).toBeLessThanOrEqual(2);
+
+    const tableBox = await boxOf(table);
+    const contentBox = await boxOf(content);
+    expect(tableBox.width).toBeGreaterThan(contentBox.width - 48);
+    const wrappedCellBox = await boxOf(expandedCell);
+    expect(wrappedCellBox.height).toBeGreaterThan(40);
+
+    // A narrow table remains intrinsic rather than filling the custom 100% width.
+    await page.keyboard.press('Escape');
+    await expect(wide).not.toBeVisible();
+    const narrow = await openExpanded(page, 'Narrow A');
+    const narrowTableBox = await boxOf(narrow.getByRole('table'));
+    const narrowContentBox = await boxOf(expandedContent(narrow));
+    expect(narrowTableBox.width).toBeLessThan(narrowContentBox.width - 8);
+    expect(narrowTableBox.width).toBeLessThan(viewport.width / 2);
+
+    // Unbreakable tokens still reach horizontal fallback scrolling.
+    await page.keyboard.press('Escape');
+    await expect(narrow).not.toBeVisible();
+    const token = await openExpanded(page, 'Token kind');
+    const tokenMetrics = await scrollMetrics(expandedContent(token));
+    expect(tokenMetrics.scrollWidth).toBeGreaterThan(tokenMetrics.clientWidth + 20);
+
+    // Tall tables still scroll vertically with the header stuck to the top.
+    await page.keyboard.press('Escape');
+    await expect(token).not.toBeVisible();
+    const tall = await openExpanded(page, 'Tall one');
+    const tallContent = expandedContent(tall);
+    const tallContentBox = await boxOf(tallContent);
+    const tallHeader = tall.getByRole('table').locator('thead th').first();
+    await tallContent.evaluate((element) => {
+      element.scrollTop = 400;
+    });
+    await expect
+      .poll(async () => {
+        const box = await tallHeader.boundingBox();
+        return box ? Math.round(box.y) : 9999;
+      })
+      .toBeLessThanOrEqual(Math.round(tallContentBox.y + 2));
+  });
+});
