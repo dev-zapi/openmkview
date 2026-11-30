@@ -31,7 +31,6 @@ SUMMARIZE="$SCRIPT_DIR/summarize-list.mjs"
 VERIFY="$SCRIPT_DIR/verify-anchor.mjs"
 RESOLVER="$SCRIPT_DIR/resolver-status.mjs"
 BASELINE="$SCRIPT_DIR/baseline-raw.mjs"
-DIFFERENTIAL="$SCRIPT_DIR/differential-anchor-check.mjs"
 BROWSER="$SCRIPT_DIR/browser-review.mjs"
 MERGE="$SCRIPT_DIR/merge-grading.mjs"
 AGENT_EVALS="$SCRIPT_DIR/run-agent-evals.sh"
@@ -50,7 +49,7 @@ fi
 
 # Clear generated artifacts but keep hand-written review notes in the same dir.
 rm -rf "$RESULTS"/eval-* "$RESULTS"/smoke-* "$RESULTS"/agent-runs \
-  "$RESULTS"/browser-review "$RESULTS"/differential \
+  "$RESULTS"/browser-review \
   "$RESULTS"/benchmark.json "$RESULTS"/benchmark.md
 mkdir -p "$RESULTS"
 OPEN_ROOT=""
@@ -532,29 +531,6 @@ if [[ "$(jget "$SMOKE/outputs/list-after-login.json" 'Array.isArray(d)')" == "tr
 else
   grade "$SMOKE" false "Auth: login re-exchanges and restores access" "list failed after login"
   fail "smoke relogin"
-fi
-
-# --------------------------------------------------------------------------
-# Differential check — documented Python helper vs the CLI
-# --------------------------------------------------------------------------
-echo "== differential: api.md Python helper vs CLI =="
-DIFF_DIR="$RESULTS/differential"
-mkdir -p "$DIFF_DIR"
-DIFF_STATUS=0
-node "$DIFFERENTIAL" --out "$DIFF_DIR/differential-anchor-check.json" || DIFF_STATUS=$?
-if [[ -f "$DIFF_DIR/differential-anchor-check.json" ]]; then
-  DIFF_PASSED="$(jget "$DIFF_DIR/differential-anchor-check.json" 'd.passed')"
-  DIFF_TOTAL="$(jget "$DIFF_DIR/differential-anchor-check.json" 'd.total')"
-else
-  DIFF_PASSED=0
-  DIFF_TOTAL=0
-fi
-if [[ "$DIFF_STATUS" -eq 0 ]]; then
-  grade "$DIFF_DIR" true "Python Anchor helper in references/api.md matches the CLI on the fixture and edge cases" "$DIFF_PASSED/$DIFF_TOTAL cases (escaped pipes, deep list continuations)"
-  pass "differential anchor helper"
-else
-  grade "$DIFF_DIR" false "Python Anchor helper in references/api.md matches the CLI on the fixture and edge cases" "$DIFF_PASSED/$DIFF_TOTAL cases"
-  fail "differential anchor helper"
 fi
 
 # --------------------------------------------------------------------------

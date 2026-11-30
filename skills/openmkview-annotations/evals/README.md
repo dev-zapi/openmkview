@@ -13,12 +13,11 @@ evals/
 ├── scripts/
 │   ├── boot-fixture.sh             boot open|auth scratch instance, write env.sh
 │   ├── stop-fixture.sh             stop and clean a fixture root
-│   ├── run-evals.sh                deterministic + differential + browser + agent loop
+│   ├── run-evals.sh                deterministic + browser + agent loop
 │   ├── run-agent-evals.sh          real `claude -p` sessions with the skill installed
 │   ├── baseline-raw.mjs            no-skill baseline (raw HTTP, raw-line whole-block Anchor)
 │   ├── resolver-status.mjs         REAL oracle: render blocks + frontend resolveAnchor
 │   ├── verify-anchor.mjs           structural CLI-builder comparison (not the oracle)
-│   ├── differential-anchor-check.mjs  api.md Python helper vs the CLI
 │   ├── browser-review.mjs          Playwright: Active/Outdated, author, Agent badge
 │   ├── filter-transcript.mjs       compact, committed agent transcripts
 │   ├── summarize-list.mjs          deterministic read-layer summary
@@ -38,7 +37,7 @@ cd frontend && npm install && npm run build   # browser review needs dist/
 cd .. && skills/openmkview-annotations/evals/scripts/run-evals.sh
 ```
 
-Requirements: bash, curl, node >= 18, python3 (differential check), Chromium
+Requirements: bash, curl, node >= 18, Chromium
 for Playwright (installed in the Playwright cache), and the `claude` CLI for the
 agent layer. The agent layer runs nested `claude -p` sessions in an isolated
 scratch workspace with `--permission-mode bypassPermissions` (authorized for
@@ -49,7 +48,6 @@ this check) so the skill's CLI can execute.
 | Layer | What it proves |
 |---|---|
 | Deterministic | JSON shapes, authorship, filters, and the **real resolver status** for both the CLI and a raw-line baseline. |
-| Differential | The Python Anchor helper in `references/api.md` is byte-identical to the CLI across the fixture, escaped-pipe tables, and list continuations. |
 | Browser | The real web UI renders the CLI annotation as **Active** with author `claude` and an **Agent** badge, and the raw-line baseline as **Outdated**. |
 | Agent | A fresh `claude -p` session with the skill installed drives `omk.mjs`, answers eval 1 with a synthesized plan, and creates an Active annotation for eval 2. |
 

@@ -26,11 +26,12 @@ Vocabulary follows the project `GLOSSARY.md`:
 - **Tool Session** — the non-expiring bearer credential agent clients use.
 
 Do not invent or hand-craft Anchor JSON. `create` fetches the file through the
-files API and builds a legal Anchor client-side. A hand-built Anchor is accepted
-by the server (it only validates shape) but often resolves **Outdated** —
-especially whole-block anchors, quotes that span a soft line break, and
-ambiguous quotes — because resolution matches the *rendered* text, not the raw
-Markdown.
+files API and builds a legal Anchor client-side; building an Anchor needs the
+CLI, so creating or re-anchoring an Annotation requires Node >= 18. A
+hand-built Anchor is accepted by the server (it only validates shape) but
+often resolves **Outdated** — especially whole-block anchors, quotes that span
+a soft line break, and ambiguous quotes — because resolution matches the
+*rendered* text, not the raw Markdown.
 
 ## Init first
 
@@ -285,11 +286,10 @@ or `isAgent` as identity; the instance owner controls who can reach the API.
 ## Reference material
 
 - `references/api.md` — the full annotation + auth HTTP API, verified response
-  shapes, the exact error strings, Anchor construction rules, a zero-dependency
-  Python Anchor builder, and curl recipes for **every** CLI operation. Read it
-  when Node is unavailable, when you need an endpoint the CLI does not expose
-  (edit a note, clear a project, revoke a Tool Session), or when you must debug
-  a raw response.
+  shapes, the exact error strings, Anchor construction rules, and curl recipes
+  for **every** CLI operation. Read it when you need an endpoint the CLI does
+  not expose (edit a note, clear a project, revoke a Tool Session), or when you
+  must debug a raw response.
 - `scripts/omk.mjs` — the CLI entry point (zero dependencies, Node ≥ 18). Run
   `--help` for the complete flag list. The implementation lives beside it in
   `scripts/lib/` (`markdown.mjs` block model + Anchor construction,
