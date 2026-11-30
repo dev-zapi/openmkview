@@ -12,6 +12,7 @@ import {
   normalizeTreePath,
 } from '../utils/fileTree';
 import { getFileTreeIcons } from '../utils/fileIconCategory';
+import { FILE_TREE_FOLDER_ICON_CSS } from '../utils/fileTreeFolderIcons';
 import { isCoarsePointer, setupTouchLongPressMenu } from '../utils/fileTreeTouchMenu';
 import type {
   FileTreeOptions,
@@ -415,8 +416,9 @@ const FileTree: Component<FileTreeProps> = (props) => {
       initialExpansion: 'closed',
       flattenEmptyDirectories: true,
       search: true,
-      // Static, trusted CSS for the fixed search field and glass-header overlap.
-      unsafeCSS: FILE_TREE_GLASS_CSS,
+      // Static, trusted CSS for the fixed search field, glass-header overlap,
+      // and the folder glyphs the library has no icon rule for.
+      unsafeCSS: FILE_TREE_GLASS_CSS + FILE_TREE_FOLDER_ICON_CSS,
       icons: getFileTreeIcons(),
       renderRowDecoration: renderPlaceholderDecoration,
       composition: {
