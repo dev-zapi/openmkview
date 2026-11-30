@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { createSignal } from 'solid-js';
 import { render, waitFor, fireEvent } from '@solidjs/testing-library';
 import MarkdownView from '../../components/MarkdownView';
 import { assignBlockAnchors } from '../../utils/annotationBlocks';
@@ -481,5 +482,179 @@ describe('Expanded Table in Markdown Preview', () => {
 
     expect(dialog.querySelector('script')).toBeNull();
     expect(dialog.querySelector('img')?.getAttribute('onerror')).toBeNull();
+  });
+});
+
+async function openFirstExpandedTable(container: HTMLElement): Promise<HTMLElement> {
+  await waitFor(() =>
+    expect(container.querySelector('button[aria-label="Expand table"]')).toBeTruthy()
+  );
+  fireEvent.click(container.querySelector('button[aria-label="Expand table"]')!);
+  await waitFor(() => expect(expandedTableDialog()).toBeTruthy());
+  return expandedTableDialog()!;
+}
+
+function linkTable(): string {
+  return [
+    '# Report',
+    '',
+    '## Details',
+    '',
+    '| Kind | Target |',
+    '| --- | --- |',
+    '| File | [Next](./next.md) |',
+    '| Anchor | [Jump](#details) |',
+    '| Web | [Site](https://example.com) |',
+    '| Mail | [Mail](mailto:team@example.com) |',
+    '| Phone | [Call](tel:+15550100) |',
+    '',
+  ].join('\n');
+}
+
+describe('Expanded Table navigation and stale content', () => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    (global.fetch as any).mockReset();
+    const { annotationStore } = await import('../../stores/annotationStore');
+    annotationStore.reset();
+  });
+
+  it('closes and opens the resolved target when following a relative file link', async () => {
+    const onFileOpen = vi.fn();
+    const { container } = render(() => (
+      <MarkdownView
+        content={linkTable()}
+        theme="light"
+        currentFilePath="docs/report.md"
+        projectId={1}
+        onFileOpen={onFileOpen}
+      />
+    ));
+
+    const dialog = await openFirstExpandedTable(container);
+    const link = dialog.querySelector<HTMLAnchorElement>('a[data-relative-path]')!;
+    expect(link).toBeTruthy();
+    expect(link.textContent).toBe('Next');
+    expect(link.getAttribute('href')).toBe('#');
+
+    fireEvent.click(link);
+
+    expect(onFileOpen).toHaveBeenCalledWith('docs/next.md');
+    await waitFor(() => expect(expandedTableDialog()).toBeNull());
+  });
+
+  it('closes and moves the Markdown body to an in-document anchor', async () => {
+    const { container } = render(() => <MarkdownView content={linkTable()} theme="light" />);
+
+    const dialog = await openFirstExpandedTable(container);
+    const link = dialog.querySelector<HTMLAnchorElement>('a[href="#details"]')!;
+    expect(link).toBeTruthy();
+    expect(link.textContent).toBe('Jump');
+
+    fireEvent.click(link);
+
+    await waitFor(() => expect(expandedTableDialog()).toBeNull());
+    const heading = container.querySelector<HTMLElement>('#details')!;
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+  });
+
+  it('keeps the dialog open and preserves safe new-tab behavior for external links', async () => {
+    const { container } = render(() => <MarkdownView content={linkTable()} theme="light" />);
+
+    const dialog = await openFirstExpandedTable(container);
+    const external = Array.from(dialog.querySelectorAll<HTMLAnchorElement>('a[href]')).filter(
+      (link) => /^(https:|mailto:|tel:)/.test(link.getAttribute('href') ?? '')
+    );
+
+    expect(external.map((link) => link.textContent)).toEqual(['Site', 'Mail', 'Call']);
+    for (const link of external) {
+      expect(link.getAttribute('href')).toMatch(/^(https:|mailto:|tel:)/);
+      expect(link.getAttribute('target')).toBe('_blank');
+      expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    }
+
+    for (const link of external) {
+      const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+      link.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+      expect(expandedTableDialog()).toBeTruthy();
+    }
+  });
+
+  it('closes when the current file changes', async () => {
+    const [path, setPath] = createSignal('docs/one.md');
+    const { container } = render(() => (
+      <MarkdownView content={TABLE} theme="light" currentFilePath={path()} projectId={1} />
+    ));
+
+    await openFirstExpandedTable(container);
+    setPath('docs/two.md');
+
+    await waitFor(() => expect(expandedTableDialog()).toBeNull());
+  });
+
+  it('closes stale content instead of refreshing it when the document changes', async () => {
+    const [content, setContent] = createSignal(TABLE);
+    const { container } = render(() => (
+      <MarkdownView content={content()} theme="light" />
+    ));
+
+    await openFirstExpandedTable(container);
+    const origin = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Expand table"]'
+    )!;
+    const originFocus = vi.spyOn(origin, 'focus');
+
+    setContent('# Replaced\n\nNo tables remain.');
+
+    await waitFor(() => expect(expandedTableDialog()).toBeNull());
+    await waitFor(() =>
+      expect(container.querySelector('button[aria-label="Expand table"]')).toBeNull()
+    );
+    expect(origin.isConnected).toBe(false);
+    expect(originFocus).not.toHaveBeenCalled();
+    expect(document.activeElement).not.toBe(origin);
+  });
+
+  it('stays open across visual-only theme changes and closes without touching a detached origin', async () => {
+    const codeAndTable = [
+      '# Report',
+      '',
+      '```js',
+      'const answer = 42;',
+      '```',
+      '',
+      '| Name | Status |',
+      '| --- | --- |',
+      '| Alpha | Ready |',
+      '',
+    ].join('\n');
+    const [theme, setTheme] = createSignal<'light' | 'dark'>('light');
+    const { container } = render(() => (
+      <MarkdownView content={codeAndTable} theme={theme()} />
+    ));
+
+    await openFirstExpandedTable(container);
+    const origin = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Expand table"]'
+    )!;
+    const originFocus = vi.spyOn(origin, 'focus');
+
+    setTheme('dark');
+
+    // A theme rerender replaces the body table and its action, but the open
+    // dialog keeps its detached copy.
+    await waitFor(() =>
+      expect(container.querySelector('button[aria-label="Expand table"]')).not.toBe(origin)
+    );
+    expect(origin.isConnected).toBe(false);
+    expect(expandedTableDialog()).toBeTruthy();
+    expect(expandedTableDialog()!.textContent).toContain('Alpha');
+
+    fireEvent.keyDown(expandedTableDialog()!, { key: 'Escape' });
+
+    await waitFor(() => expect(expandedTableDialog()).toBeNull());
+    expect(originFocus).not.toHaveBeenCalled();
   });
 });

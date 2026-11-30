@@ -72,6 +72,76 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
     });
   };
 
+  /**
+   * Navigation and stale-content dismissal must not return focus: the origin
+   * may be gone, and focus belongs to the destination or the remaining UI.
+   */
+  const dismissExpandedTable = () => {
+    expandTableOrigin = undefined;
+    setExpandedTable(null);
+  };
+
+  const openFileFromExpandedTable = (path: string) => {
+    dismissExpandedTable();
+    props.onFileOpen?.(path);
+  };
+
+  /** Closes the dialog, then reveals the in-document target in the Markdown body. */
+  const navigateFromExpandedTable = (hash: string) => {
+    dismissExpandedTable();
+    if (!contentRef) return;
+
+    let id = hash;
+    try {
+      id = decodeURIComponent(hash);
+    } catch {
+      id = hash;
+    }
+
+    if (!id) {
+      if (typeof contentRef.scrollIntoView === 'function') {
+        contentRef.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+      return;
+    }
+
+    // Search inside the body only: the dialog's detached copy may share ids.
+    const target = Array.from(contentRef.querySelectorAll<HTMLElement>('[id]')).find(
+      (element) => element.id === id,
+    );
+    if (!target) return;
+
+    const scroller = findScrollableAncestor(target);
+    if (scroller && typeof scroller.scrollTo === 'function') {
+      const rect = target.getBoundingClientRect();
+      const containerRect = scroller.getBoundingClientRect();
+      const offsetTop = Math.max(0, rect.top - containerRect.top + scroller.scrollTop - 60);
+      scroller.scrollTo({ top: offsetTop, behavior: 'smooth' });
+    } else if (typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    target.setAttribute('tabindex', '-1');
+    target.focus({ preventScroll: true });
+  };
+
+  // A different file or document body must never leave a stale copy open.
+  // Theme and other visual-only changes are intentionally not part of this
+  // identity, so the open dialog keeps tracking the live styling context.
+  let lastDocumentIdentity: string | undefined;
+  createEffect(() => {
+    const identity = [props.projectId ?? '', props.currentFilePath ?? '', props.content].join(
+      '\u0000',
+    );
+    if (lastDocumentIdentity === undefined) {
+      lastDocumentIdentity = identity;
+      return;
+    }
+    if (identity === lastDocumentIdentity) return;
+    lastDocumentIdentity = identity;
+    if (untrack(expandedTable)) dismissExpandedTable();
+  });
+
   interface ComposerPanel {
     mode: 'composer';
     anchor: AnnotationAnchor;
@@ -1336,7 +1406,12 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
       </Show>
       <Show when={expandedTable()}>
         {(table) => (
-          <ExpandedTableDialog table={table()} onClose={closeExpandedTable} />
+          <ExpandedTableDialog
+            table={table()}
+            onClose={closeExpandedTable}
+            onFileOpen={openFileFromExpandedTable}
+            onAnchorNavigate={navigateFromExpandedTable}
+          />
         )}
       </Show>
       <DiagramZoomModal
