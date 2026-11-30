@@ -16,3 +16,7 @@ Annotations attach to rendered Markdown content, and that content gets edited �
 - Fuzzy-match quality defines the felt reliability of the whole feature; the matcher is the seam to test hardest.
 - The Source-view echo derives source lines by locating the quote in the raw Markdown — best-effort, degrading to the Outdated badge rather than to a wrong line.
 - Anchor payloads (quotes, context, heading paths) are committed to the storage format on day one; changing the anchor model later means a data migration.
+
+## Addendum (2026-11-30)
+
+An Outdated Annotation is never given an estimated position. That route was investigated across #40–#49 and closed; it is re-anchored by whoever changed the document — the reader selects the new text in the Preview, or an agent quotes it through the omk CLI. The CLI answers the Outdated question by approximation on its own block model; the Preview remains the surface that decides.

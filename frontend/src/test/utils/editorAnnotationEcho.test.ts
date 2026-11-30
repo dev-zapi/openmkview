@@ -77,9 +77,13 @@ describe('editorAnnotationEcho utils', () => {
   });
 
   it('maps every source line of a quote spanning lines', () => {
-    const markdown = ['# Echo', '', 'The quick', 'brown fox jumps.', ''].join('\n');
+    // With `breaks: true` a soft break adds no space; the continuation line's
+    // leading whitespace is what the renderer collapses into the space.
+    const markdown = ['# Echo', '', 'The quick', ' brown fox jumps.', ''].join('\n');
     const first = lineOffsets(markdown, 'The quick');
-    const second = lineOffsets(markdown, 'brown fox jumps.');
+    // The collapsed space before "brown" is sourced from the continuation
+    // line, so that line's excerpt starts with it.
+    const second = lineOffsets(markdown, ' brown fox jumps.');
 
     const lines = resolveEditorAnnotationLines(
       markdown,

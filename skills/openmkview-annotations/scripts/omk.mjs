@@ -4,13 +4,14 @@
  *
  * A zero-dependency Node (>= 18) client for the Annotation API. It exists so
  * an agent can read human feedback and write annotations without the web UI:
- * list/show annotations, create one from a file path plus quoted text, reply,
- * resolve, and delete.
+ * list/show annotations, create one from a file path plus quoted text, reply
+ * (optionally re-anchoring and resolving the same thread), and delete.
  *
  * The implementation lives in `lib/`:
  *   - `lib/markdown.mjs` — pure block model and Anchor construction (mirrors
  *     the frontend rules; FNV-1a block hashes, whitespace-normalized block
  *     text, heading paths, 48-character quote context)
+ *   - `lib/anchor.mjs` — pure Outdated judgment over the block model
  *   - `lib/client.mjs` — config, argument parsing, HTTP, prompts, and the
  *     Tool Session exchange
  *   - `lib/domain.mjs` — pure project/thread helpers (normalization,
@@ -39,7 +40,12 @@ export {
   parseMarkdownBlocks,
   buildAnchorFromMarkdown,
 } from './lib/markdown.mjs';
-export { normalizeProject, projectMatchesFor } from './lib/domain.mjs';
+export { anchorIsOutdated } from './lib/anchor.mjs';
+export {
+  normalizeProject,
+  planReply,
+  projectMatchesFor,
+} from './lib/domain.mjs';
 export { writeIdentity } from './lib/client.mjs';
 
 /**

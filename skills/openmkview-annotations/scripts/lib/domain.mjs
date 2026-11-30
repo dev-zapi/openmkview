@@ -101,12 +101,43 @@ function isThreadNewSince(row, cutoffMs) {
   );
 }
 
+/**
+ * Decide which actions `reply` performs, in the fixed order re-anchor, reply,
+ * resolve/undo. Only the presence of the flags matters — values and body-file
+ * reads are handled by the command layer. Throws on a usage error so the
+ * decision can be unit-tested without any network or filesystem access.
+ */
+function planReply(options = {}) {
+  const reAnchor = options.quote !== undefined;
+  const reply =
+    options.body !== undefined || options['body-file'] !== undefined;
+  const resolve = options.resolve === true;
+  const undo = options.undo === true;
+
+  if (!reAnchor && !reply && !resolve && !undo) {
+    throw new Error(
+      'At least one of --quote, --body, --body-file, --resolve, or --undo is required'
+    );
+  }
+  if (resolve && undo) {
+    throw new Error('Use either --resolve or --undo, not both');
+  }
+
+  const steps = [];
+  if (reAnchor) steps.push('re-anchor');
+  if (reply) steps.push('reply');
+  if (resolve) steps.push('resolve');
+  if (undo) steps.push('undo');
+  return steps;
+}
+
 export {
   isPathUnder,
   isThreadNewSince,
   latestThreadActivity,
   normalizeProject,
   parseTimestamp,
+  planReply,
   projectChoices,
   projectMatchesFor,
 };

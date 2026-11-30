@@ -1,14 +1,17 @@
 # OpenMKView annotation and auth HTTP API
 
-The raw HTTP surface behind the `omk.mjs` CLI. Use it when Node is unavailable,
-or when you need an endpoint the CLI does not expose (edit a Note, re-anchor,
-clear a project).
+The raw HTTP surface behind the `omk.mjs` CLI. Creating or re-anchoring an
+Annotation needs the CLI (Node >= 18), because an Anchor must be built by the
+CLI. The raw API remains for the endpoints the CLI does not expose (edit a
+Note, clear a project, revoke a Tool Session) and for debugging responses.
 
 Everything below was exercised against a locally built `openmkview` instance
 at commit `c9b2954` on 2026-11-19, except the author-length error, which was
-verified directly against `src/services/annotation_service.rs`. Status codes,
-field names, and error strings are copied from the responses or source, not
-reconstructed.
+verified directly against `src/services/annotation_service.rs`. The CLI
+behaviour documented here was exercised again at commit `bbf9fa6` on
+2026-11-30 by `scripts/smoke.sh` (76 assertions across an open and an
+auth-enabled instance). Status codes, field names, and error strings are copied
+from the responses or source, not reconstructed.
 
 ## Contents
 
@@ -284,6 +287,12 @@ If the file does not exist at `relativePath`, this endpoint returns `[]`
 (200) — annotations whose path disappeared are not attached to a document.
 `relativePath` must still be a legal relative path (traversal is 400).
 
+`omk.mjs list --file` adds a client-side `outdated` field to every row it gets
+from this endpoint, by judging each Anchor against the file it fetched from
+`files/content`: `true` when the Anchor no longer locates, `false` when it
+does, `null` when the file cannot be read. The server response itself does not
+carry the field. `--outdated` keeps only the `true` rows and requires `--file`.
+
 ### GET /api/annotations/manage?project_id={id}[&author={name}]
 
 Project-wide management list. Every row is an Annotation plus
@@ -292,7 +301,9 @@ exists on disk (the **Missing File** state). Ordered by `relativePath`, then
 creation. `author` filters the same way as above.
 
 This is the only way to see Missing File rows, and the only list the CLI uses
-for `show` (there is no single-annotation GET).
+for `show` (there is no single-annotation GET). The project-wide list is not
+judged against any file, so it carries no `outdated` field; `omk.mjs list
+--outdated` therefore requires `--file`.
 
 ### POST /api/annotations
 
@@ -463,7 +474,7 @@ and `suffix`.
 ## Anchor construction
 
 The server cannot see rendered Markdown, so a client must build an Anchor from
-the text a reader sees. The rules are the frontend's block model:
+the text a reader sees. The rules are the Preview's rendered block model:
 
 - **blockHash** = `"blk-"` + 8 lowercase hex digits of FNV-1a (32-bit) over
   `"<blockType>\u0001<blockText>\u0001<occurrence>"`, where `occurrence` is the
@@ -483,279 +494,32 @@ the text a reader sees. The rules are the frontend's block model:
   heading text.
 - Frontmatter is not an annotatable block.
 
-The `omk.mjs` CLI implements this exactly. Without Node, the following
-zero-dependency Python 3 helper produces the same result (verified against the
-CLI on paragraphs, wrapped prose, ATX/setext headings, fenced and indented
-code, blockquotes, lists with continuations, tables, images, and whole-file
-anchors):
+The `omk.mjs` CLI implements this exactly, on its own block model
+(`lib/markdown.mjs`). That model matches the Preview's rendered blocks — it is
+kept identical to `frontend/src/utils/sourceMarkdownBlocks.ts` by a parity
+test — so the CLI and the Preview agree on block text, type, and heading path.
 
-```python
-#!/usr/bin/env python3
-"""anchor.py FILE [QUOTE] -> Anchor JSON. Mirrors omk.mjs."""
-import html, json, re, sys
+Building an Anchor is the CLI's job. The server has no Markdown renderer, so
+creating or re-anchoring an Annotation needs the CLI (Node >= 18): `create`
+and `reply --quote` fetch the file and build the Anchor client-side with the
+builder above. The raw API remains for the endpoints the CLI does not expose —
+editing a Note, clearing a project, revoking a Tool Session — and for debugging
+responses.
 
-CONTEXT = 48
-ESCAPABLE = set("\\`*_{}[]()#+-.!>~|")
-
-def normalize(text):
-    return re.sub(r"\s+", " ", str(text)).strip()
-
-def fnv1a(text):
-    h = 0x811C9DC5
-    for ch in text:
-        h ^= ord(ch)
-        h = (h * 0x01000193) & 0xFFFFFFFF
-    return f"{h:08x}"
-
-def strip_inline(line):
-    out, in_code, i = [], False, 0
-    while i < len(line):
-        ch = line[i]
-        if ch == "\\" and i + 1 < len(line) and line[i + 1] in ESCAPABLE:
-            out.append(line[i + 1]); i += 2; continue
-        if ch == "`":
-            in_code = not in_code; i += 1; continue
-        if not in_code and ch in "*_~":
-            j = i
-            while j + 1 < len(line) and line[j + 1] == ch:
-                j += 1
-            run = j - i + 1
-            if ch != "~" or run >= 2:
-                prev = line[i - 1] if i > 0 else " "
-                nxt = line[j + 1] if j + 1 < len(line) else " "
-                left = i == 0 or prev.isspace()
-                right = j == len(line) - 1 or nxt.isspace()
-                if (left and not right) or ((not left) and (right or nxt in ".,;:!?)]}")):
-                    i = j + 1; continue
-            out.append(line[i:j + 1]); i = j + 1; continue
-        out.append(ch); i += 1
-    return "".join(out)
-
-def project_line(line):
-    t = line.strip()
-    if re.fullmatch(r"=+", t) or re.fullmatch(r"([*_-])(\s*\1){2,}", t) or re.fullmatch(r"-+", t):
-        return ""
-    if "-" in t and re.fullmatch(r"\|?[\s:|-]+\|?", t):
-        return ""
-    text = re.sub(r"^\s{0,3}#{1,6}\s+", "", line)
-    text = re.sub(r"^(\s{0,3}>\s?)+", "", text)
-    text = re.sub(r"^\s{0,3}([-+*]|\d{1,9}[.)])\s+", "", text)
-    text = re.sub(r"^\[[ xX]\]\s+", "", text)
-    text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text)
-    text = re.sub(r"!\[[^\]]*\]\[[^\]]*\]", "", text)
-    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
-    text = re.sub(r"\[([^\]]*)\]\[[^\]]*\]", r"\1", text)
-    text = re.sub(r"<((?:https?|mailto):[^>]+)>", r"\1", text)
-    text = re.sub(r"<[^>]+>", "", text)
-    return html.unescape(strip_inline(text))
-
-def create_builder():
-    return {"chars": [], "pending": False}
-
-def push_character(builder, ch):
-    if ch.isspace():
-        if builder["chars"] and builder["chars"][-1] != " ":
-            builder["pending"] = True
-        return
-    if builder["pending"]:
-        builder["chars"].append(" ")
-        builder["pending"] = False
-    builder["chars"].append(ch)
-
-def push_text(builder, text):
-    content = re.sub(r"\s+$", "", text)
-    for ch in content:
-        push_character(builder, ch)
-
-def push_line(builder, line):
-    for ch in line:
-        push_character(builder, ch)
-    push_character(builder, "\n")
-
-def push_separator(builder):
-    push_character(builder, " ")
-
-def strip_indent(line, width):
-    index = 0
-    while index < len(line) and index < width and line[index] == " ":
-        index += 1
-    return line[index:]
-
-FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})(.*)$")
-ATX = re.compile(r"^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$")
-SETEXT = re.compile(r"^\s{0,3}(=+|-+)\s*$")
-HR = re.compile(r"^\s{0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$")
-LIST = re.compile(r"^(\s{0,3})([-+*]|\d{1,9}[.)])(\s+)(.*)$")
-BQ = re.compile(r"^\s{0,3}>\s?(.*)$")
-INDENTED = re.compile(r"^(\t| {4})")
-TABLE_DELIM = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$")
-
-def is_table_start(lines, i):
-    return i + 1 < len(lines) and "|" in lines[i] and bool(TABLE_DELIM.match(lines[i + 1]))
-
-def starts_block(lines, i):
-    line = lines[i]
-    if not line.strip():
-        return True
-    return bool(FENCE.match(line) or ATX.match(line) or LIST.match(line) or BQ.match(line)
-                or HR.match(line) or is_table_start(lines, i))
-
-def parse_blocks(markdown):
-    lines, blocks, headings, i = markdown.split("\n"), [], [], 0
-    if lines and lines[0].strip() == "---":
-        for at in range(1, len(lines)):
-            if lines[at].strip() in ("---", "..."):
-                i = at + 1; break
-    def path():
-        return [h[1] for h in headings]
-    def finish(builder, kind):
-        blocks.append({"text": "".join(builder["chars"]), "type": kind, "headingPath": path()})
-    while i < len(lines):
-        line = lines[i]
-        if not line.strip():
-            i += 1; continue
-        fence = FENCE.match(line)
-        if fence:
-            marker = fence.group(1)[0]
-            close = re.compile(r"^\s{0,3}" + re.escape(marker) + r"{" + str(len(fence.group(1))) + r",}\s*$")
-            builder, j = create_builder(), i + 1
-            while j < len(lines) and not close.match(lines[j]):
-                push_line(builder, lines[j]); j += 1
-            finish(builder, "code")
-            i = j + 1 if j < len(lines) else len(lines); continue
-        atx = ATX.match(line)
-        if atx:
-            level = len(atx.group(1))
-            while headings and headings[-1][0] >= level: headings.pop()
-            builder = create_builder()
-            push_text(builder, project_line(atx.group(2)))
-            finish(builder, f"h{level}")
-            headings.append((level, normalize("".join(builder["chars"]))))
-            i += 1; continue
-        if INDENTED.match(line):
-            builder, j = create_builder(), i
-            while j < len(lines):
-                if not lines[j].strip():
-                    nxt = lines[j + 1] if j + 1 < len(lines) else None
-                    if nxt is not None and INDENTED.match(nxt):
-                        j += 1; continue
-                    break
-                if not INDENTED.match(lines[j]): break
-                push_line(builder, INDENTED.sub("", lines[j], count=1)); j += 1
-            finish(builder, "code"); i = j; continue
-        if BQ.match(line):
-            builder, j = create_builder(), i
-            while j < len(lines) and BQ.match(lines[j]):
-                content = BQ.match(lines[j]).group(1)
-                if content.strip():
-                    push_text(builder, project_line(content))
-                else:
-                    push_separator(builder)
-                j += 1
-            finish(builder, "blockquote"); i = j; continue
-        if is_table_start(lines, i):
-            builder, rows, j = create_builder(), [lines[i]], i + 2
-            while j < len(lines) and lines[j].strip() and "|" in lines[j]:
-                rows.append(lines[j]); j += 1
-            for row in rows:
-                # Split only on unescaped pipes, like the CLI's splitTableRow.
-                for cell in re.split(r"(?<!\\)\|", re.sub(r"^\||\|$", "", row.strip())):
-                    push_separator(builder)
-                    push_text(builder, normalize(project_line(cell)))
-            finish(builder, "table"); i = j; continue
-        lst = LIST.match(line)
-        if lst:
-            builder, ordered, j, count = create_builder(), lst.group(2)[0].isdigit(), i, 0
-            content_indent = len(lst.group(1)) + len(lst.group(2)) + len(lst.group(3))
-            while j < len(lines) and lines[j].strip():
-                item = LIST.match(lines[j])
-                if item:
-                    if count > 0: push_separator(builder)
-                    push_text(builder, project_line(item.group(4)))
-                    count += 1; j += 1; continue
-                if starts_block(lines, j): break
-                # Strip only the list container indent, like stripIndent.
-                push_text(builder, project_line(strip_indent(lines[j], content_indent)))
-                j += 1
-            finish(builder, "ol" if ordered else "ul"); i = j; continue
-        if HR.match(line) or SETEXT.match(line):
-            i += 1; continue
-        builder, j, setext_level = create_builder(), i, None
-        while j < len(lines) and lines[j].strip():
-            if j > i and SETEXT.match(lines[j]):
-                setext_level = 1 if lines[j].strip().startswith("=") else 2
-                j += 1; break
-            if j > i and starts_block(lines, j): break
-            push_text(builder, project_line(lines[j])); j += 1
-        if setext_level:
-            while headings and headings[-1][0] >= setext_level: headings.pop()
-            finish(builder, f"h{setext_level}")
-            headings.append((setext_level, normalize("".join(builder["chars"]))))
-        else:
-            finish(builder, "p")
-        i = j
-    return blocks
-
-def blocks_with_ids(markdown):
-    seen, result = {}, []
-    for block in parse_blocks(markdown):
-        key = f"{block['type']}\x01{block['text']}"
-        occurrence = seen.get(key, 0); seen[key] = occurrence + 1
-        result.append({"id": "blk-" + fnv1a(f"{key}\x01{occurrence}"),
-                       "type": block["type"], "text": block["text"],
-                       "headingPath": block["headingPath"]})
-    return result
-
-def build_anchor(markdown, quote=None):
-    blocks = blocks_with_ids(markdown)
-    if not blocks: raise SystemExit("File has no annotatable content")
-    def segment(b):
-        return {"kind": "block", "blockHash": b["id"], "blockText": b["text"],
-                "blockType": b["type"], "headingPath": b["headingPath"]}
-    if quote is None:
-        return {"version": 1, "segments": [segment(b) for b in blocks]}
-    needle = normalize(quote)
-    if not needle: raise SystemExit("Quote cannot be empty")
-    whole = next((b for b in blocks if b["text"] == needle), None)
-    if whole: return {"version": 1, "segments": [segment(whole)]}
-    block = next((b for b in blocks if needle in b["text"]), None)
-    start = block["text"].find(needle) if block else -1
-    if not block:
-        lower = needle.lower()
-        block = next((b for b in blocks if b["text"].lower().find(lower) >= 0), None)
-        if block: start = block["text"].lower().find(lower)
-    if not block or start < 0: raise SystemExit(f'Quote not found in file: "{needle}"')
-    end = start + len(needle)
-    return {"version": 1, "segments": [{
-        "kind": "text", "blockHash": block["id"], "blockText": block["text"],
-        "blockType": block["type"], "headingPath": block["headingPath"],
-        "quote": block["text"][start:end],
-        "prefix": block["text"][max(0, start - CONTEXT):start],
-        "suffix": block["text"][end:end + CONTEXT]}]}
-
-if __name__ == "__main__":
-    with open(sys.argv[1], encoding="utf-8") as handle:
-        markdown = handle.read()
-    print(json.dumps(build_anchor(markdown, sys.argv[2] if len(sys.argv) > 2 else None), indent=2))
-```
-
-Run it from a file you saved from the `content` endpoint (or the project file
-directly) and POST the output as `anchor`:
+To build an Anchor by hand, run the CLI's own builder on a file you saved from
+the `content` endpoint (or the project file directly), then POST the output as
+`anchor`. Run this from the skill directory, the one containing
+`scripts/omk.mjs`:
 
 ```bash
 BASE=http://127.0.0.1:4567
 PROJECT_ID=1
 curl -s "$BASE/api/files/content?project_id=$PROJECT_ID&relativePath=README.md" \
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["content"])' > ./omk-target.md
-ANCHOR="$(python3 anchor.py ./omk-target.md 'fox jumps')"
+ANCHOR="$(node --input-type=module -e "import { readFileSync } from 'node:fs'; import { buildAnchorFromMarkdown } from './scripts/omk.mjs'; process.stdout.write(JSON.stringify(buildAnchorFromMarkdown(readFileSync('./omk-target.md', 'utf8'), process.argv[1])))" 'fox jumps')"
 curl -s -X POST "$BASE/api/annotations" -H 'Content-Type: application/json' \
   -d "{\"projectId\":$PROJECT_ID,\"relativePath\":\"README.md\",\"anchor\":$ANCHOR,\"body\":\"Please explain the fox.\",\"author\":\"claude\",\"isAgent\":true}"
 ```
-
-One known limitation: the FNV loop hashes Python Unicode code points, while the
-CLI hashes UTF-16 code units. For characters outside the Basic Multilingual
-Plane (emoji, some CJK extensions) the hash differs; the anchor still validates
-but may resolve Outdated. Use the CLI for such documents.
 
 ## Curl recipes for every CLI operation
 
@@ -771,7 +535,8 @@ AUTH=()
 ```
 
 Every recipe below was run against the fixture instance. JSON responses are
-shown trimmed.
+shown trimmed. Run the recipes that build an Anchor from the skill directory
+(the one containing `scripts/omk.mjs`), so its relative import resolves.
 
 ### `omk.mjs init` / `login` — configure a client
 
@@ -814,6 +579,13 @@ The CLI's `--resolved` / `--unresolved` are client-side filters over
 `resolved`; add `| jq '[.[] | select(.resolved)]'` if you have `jq`, or filter
 in your language of choice.
 
+The CLI also adds an `outdated` field to each row: it fetches the file from
+`files/content` once, builds its block model, and sets `true`/`false` per
+Anchor, or `null` when the file cannot be read. `--outdated` keeps only the
+`true` rows. Raw HTTP has no such field; reproduce it only by building the
+Anchor and locating it in the rendered text (see [Anchor
+construction](#anchor-construction)).
+
 ### `omk.mjs list` (no --file) — project management list
 
 ```bash
@@ -821,7 +593,8 @@ curl -s "${AUTH[@]}" "$BASE/api/annotations/manage?project_id=$PROJECT_ID"
 ```
 
 `--orphans` keeps rows with `"missingFile": true`; `--author` maps to the query
-parameter of the same name.
+parameter of the same name. The project-wide list is not judged, so these rows
+carry no `outdated` field and `--outdated` is rejected without `--file`.
 
 ### `omk.mjs show <id>` — find one annotation
 
@@ -837,6 +610,10 @@ done
 # pipe through jq '.[] | select(.id == 7)' (or the equivalent)
 ```
 
+The CLI fetches the row's file once (even with `--context`) and adds an
+`outdated` field to the result: `true`/`false`, or `null` when the file cannot
+be read. Raw HTTP returns the row without it.
+
 ### `omk.mjs create` — annotate a quote
 
 1. Fetch the text and save it locally:
@@ -847,10 +624,10 @@ curl -s "${AUTH[@]}" \
   | python3 -c 'import json,sys; sys.stdout.write(json.load(sys.stdin)["content"])' > ./target.md
 ```
 
-2. Build the Anchor (the Python helper above, or the CLI):
+2. Build the Anchor with the CLI's builder:
 
 ```bash
-ANCHOR="$(python3 anchor.py ./target.md 'fox jumps')"
+ANCHOR="$(node --input-type=module -e "import { readFileSync } from 'node:fs'; import { buildAnchorFromMarkdown } from './scripts/omk.mjs'; process.stdout.write(JSON.stringify(buildAnchorFromMarkdown(readFileSync('./target.md', 'utf8'), process.argv[1])))" 'fox jumps')"
 ```
 
 3. POST it:
@@ -862,9 +639,47 @@ curl -s "${AUTH[@]}" -X POST "$BASE/api/annotations" \
 ```
 
 Omit `author`/`isAgent` for the human voice. Omit the quote to build a
-whole-file Anchor (the helper handles that when the second argument is absent).
+whole-file Anchor (pass no second argument to the builder).
 
-### `omk.mjs reply` — add a Reply
+### `omk.mjs reply` — re-anchor, reply and resolve in one call
+
+`reply` is the one command that acts on a thread. It accepts `--quote TEXT`
+(re-anchor), `--body TEXT` / `--body-file PATH` (append a Reply), and
+`--resolve` / `--undo` (set the Resolved flag). At least one action is
+required, and `--resolve` together with `--undo` is an error. The steps run in
+that fixed order — re-anchor, reply, resolve/undo — one request per step:
+`PUT /api/annotations/{id}/anchor` with `{"anchor":{...}}`, then
+`POST /api/annotations/{id}/notes`, then `PUT /api/annotations/{id}/resolved`
+with `{"resolved":true|false}`.
+
+`--quote` re-anchors first: the CLI finds the annotation's file, reads it,
+builds the new Anchor with the same rules as `create`, then sends it. A quote
+that is not in the file writes nothing. It works on any annotation, not only
+an Outdated one, and leaves the notes of the thread untouched.
+
+Success output is the Annotation returned by the last step, plus `applied` (the
+steps that ran, in order, from `re-anchor`, `reply`, `resolve`, `undo`), plus
+`previousSnapshot` (the anchored text before the re-anchor) when a re-anchor
+ran. When a later step fails, stdout carries the progress object and stderr the
+usual `{"error":"..."}`, exit code 1:
+
+```json
+{"applied":["re-anchor"],"annotation":{ ... },"failed":"reply","error":"Note body is required"}
+```
+
+Re-running only the remaining actions is safe.
+
+By hand, each step is one raw endpoint.
+
+Re-anchor (build the Anchor as in [Anchor construction](#anchor-construction)):
+
+```bash
+ANCHOR="$(node --input-type=module -e "import { readFileSync } from 'node:fs'; import { buildAnchorFromMarkdown } from './scripts/omk.mjs'; process.stdout.write(JSON.stringify(buildAnchorFromMarkdown(readFileSync('./target.md', 'utf8'), process.argv[1])))" 'fox jumps')"
+curl -s "${AUTH[@]}" -X PUT "$BASE/api/annotations/7/anchor" \
+  -H 'Content-Type: application/json' -d "{\"anchor\":$ANCHOR}"
+```
+
+Reply:
 
 ```bash
 curl -s "${AUTH[@]}" -X POST "$BASE/api/annotations/7/notes" \
@@ -874,14 +689,12 @@ curl -s "${AUTH[@]}" -X POST "$BASE/api/annotations/7/notes" \
 
 The response is the whole thread; the new note is last.
 
-### `omk.mjs resolve` — mark a thread Resolved
+Resolve (send `{"resolved":false}` to undo):
 
 ```bash
 curl -s "${AUTH[@]}" -X PUT "$BASE/api/annotations/7/resolved" \
   -H 'Content-Type: application/json' -d '{"resolved":true}'
 ```
-
-`--undo` sends `false`.
 
 ### `omk.mjs batch-resolve` — many ids in one project
 
@@ -919,7 +732,6 @@ collected.
 
 - Edit a note: `PUT /api/annotations/{id}/notes/{note_id}` with
   `{"body":"..."}` — author and isAgent are preserved.
-- Re-anchor: `PUT /api/annotations/{id}/anchor` with `{"anchor":{...}}`.
 - Clear a project: `DELETE /api/annotations/project/{project_id}`.
 - Revoke a Tool Session: `DELETE /api/auth/tool-sessions/{id}`.
 - List Tool Sessions: `GET /api/auth/tool-sessions`.

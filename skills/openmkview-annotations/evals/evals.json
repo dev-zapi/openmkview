@@ -6,10 +6,11 @@
       "id": 1,
       "name": "read-feedback",
       "prompt": "I'm reviewing feedback left on the fixture project's README.md. List the annotations on README.md and tell me what the human wants me to change. Don't change anything yet.",
-      "expected_output": "A parsed annotation list whose two threads carry the human's anchored spans and requests. The real-agent run additionally writes a short synthesized answer.",
+      "expected_output": "A parsed annotation list whose two threads carry the human's anchored spans and requests, with an outdated field on every row. The real-agent run additionally writes a short synthesized answer.",
       "files": ["evals/fixture/README.md"],
       "expectations": [
         "The list output parses as a JSON array (deterministic layer)",
+        "Every row carries an `outdated` field that is false for the seeded annotations (deterministic layer)",
         "Both seeded human annotations are returned (deterministic layer)",
         "Every note exposes author alice and isAgent false (deterministic layer)",
         "The two requests are distinct threads with the expected anchored spans (deterministic layer)",

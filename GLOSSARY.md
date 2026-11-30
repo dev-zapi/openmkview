@@ -101,8 +101,12 @@ The reference from an Annotation to document content: the selected text plus sur
 _Avoid_: position, offset, 行号引用, location reference
 
 **Outdated**:
-The visible state of an Annotation whose Anchor no longer matches the document after edits. Kept and displayed with a badge rather than silently dropped or mispositioned.
+The visible state of an Annotation whose Anchor no longer matches the document after edits. Kept and displayed with a badge rather than silently dropped or mispositioned, and it stays so until it is Re-anchored or Resolved. The Preview decides it when the document renders; the omk CLI answers the same question for an agent, by approximation.
 _Avoid_: stale, orphan, broken, 失效批注
+
+**Re-anchor**:
+Replacing an Outdated Annotation's Anchor with a fresh reference to the content it should attach to now. It is done by whoever changed the document — the reader selects the new text in the Preview, or an agent quotes it through the omk CLI — and the thread and its notes carry on unchanged. An Outdated Annotation is never moved on its own behalf.
+_Avoid_: relocate, reattach, rebind, fix anchor, 自动重定位
 
 **Missing File**:
 The state of an Annotation whose stored path no longer exists in its Registered Project, typically after the file was deleted or moved outside the app. The Annotation is retained in SQLite and stays reachable from the management panel; it is not Outdated because its Anchor cannot be evaluated without the file.

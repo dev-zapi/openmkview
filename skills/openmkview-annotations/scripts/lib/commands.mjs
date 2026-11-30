@@ -32,9 +32,11 @@ import {
   latestThreadActivity,
   normalizeProject,
   parseTimestamp,
+  planReply,
   projectMatchesFor,
 } from './domain.mjs';
 import { buildAnchorFromMarkdown, parseMarkdownBlocks } from './markdown.mjs';
+import { anchorIsOutdatedInBlocks } from './anchor.mjs';
 
 /* Project validation reasons arrive in Chinese from the API; the CLI speaks
  * English, so the known cases are translated and anything else passes through
@@ -166,6 +168,11 @@ function assertListFilters(options) {
   if (options.new && options.since !== undefined) {
     throw new Error('Use either --new or --since, not both');
   }
+  if (options.outdated && !options.file) {
+    throw new Error(
+      '--outdated requires --file (the project-wide list is not judged)'
+    );
+  }
 }
 
 function applyResolvedFilter(rows, options) {
@@ -189,6 +196,26 @@ function applyTextFilter(rows, query) {
   });
 }
 
+/* The CLI judges Outdated itself, on the same file the annotations live in.
+ * The file is fetched and parsed once per list; an unreadable file leaves
+ * every row null rather than failing the read, and no rows means no fetch. */
+async function attachOutdated(context, rows, projectId, relativePath) {
+  if (rows.length === 0) return;
+
+  let blocks = null;
+  try {
+    const markdown = await fetchFileContent(context, projectId, relativePath);
+    blocks = parseMarkdownBlocks(markdown);
+  } catch {
+    blocks = null;
+  }
+
+  for (const row of rows) {
+    row.outdated =
+      blocks === null ? null : anchorIsOutdatedInBlocks(blocks, row.anchor);
+  }
+}
+
 async function commandList(context, options) {
   assertListFilters(options);
 
@@ -203,6 +230,7 @@ async function commandList(context, options) {
     });
     if (options.author) query.set('author', options.author);
     rows = await apiGet(context, `/api/annotations?${query}`);
+    await attachOutdated(context, rows, project.id, relativePath);
   } else {
     const query = new URLSearchParams({ project_id: String(project.id) });
     if (options.author) query.set('author', options.author);
@@ -226,6 +254,10 @@ async function commandList(context, options) {
 
   if (options.text !== undefined) {
     filtered = applyTextFilter(filtered, options.text);
+  }
+
+  if (options.outdated) {
+    filtered = filtered.filter((row) => row.outdated === true);
   }
 
   // Only a project-wide, unfiltered read may advance the cursor. --file and
@@ -314,6 +346,25 @@ function contextWindowFor(row, blocks, radius) {
     }));
 }
 
+/* The API has no single-annotation GET, so a row is found in the management
+ * list of each project. --project narrows the search to one. */
+async function findAnnotation(context, options, id) {
+  const projects = options.project
+    ? [await resolveProject(context, options)]
+    : await listProjects(context);
+
+  for (const project of projects) {
+    const rows = await apiGet(
+      context,
+      `/api/annotations/manage?project_id=${project.id}`
+    );
+    const found = rows.find((row) => row.id === id);
+    if (found) return found;
+  }
+
+  throw new Error(`Annotation ${id} not found`);
+}
+
 async function commandShow(context, options) {
   const [rawId] = positionalIds(options);
   if (rawId === undefined) {
@@ -325,39 +376,31 @@ async function commandShow(context, options) {
       ? null
       : parseNonNegativeInt(options.context, '--context');
 
-  const projects = options.project
-    ? [await resolveProject(context, options)]
-    : await listProjects(context);
+  const found = await findAnnotation(context, options, id);
 
-  for (const project of projects) {
-    const rows = await apiGet(
+  // The file is fetched and parsed once, whether or not --context asks for a
+  // window. A file that cannot be read leaves both the judgment and the
+  // context null rather than failing the show.
+  let blocks = null;
+  try {
+    const markdown = await fetchFileContent(
       context,
-      `/api/annotations/manage?project_id=${project.id}`
+      found.projectId,
+      found.relativePath
     );
-    const found = rows.find((row) => row.id === id);
-    if (found) {
-      if (radius !== null) {
-        try {
-          const markdown = await fetchFileContent(
-            context,
-            found.projectId,
-            found.relativePath
-          );
-          found.context = contextWindowFor(
-            found,
-            parseMarkdownBlocks(markdown),
-            radius
-          );
-        } catch {
-          found.context = null;
-        }
-      }
-      output(found);
-      return;
-    }
+    blocks = parseMarkdownBlocks(markdown);
+  } catch {
+    blocks = null;
   }
 
-  throw new Error(`Annotation ${id} not found`);
+  found.outdated =
+    blocks === null ? null : anchorIsOutdatedInBlocks(blocks, found.anchor);
+
+  if (radius !== null) {
+    found.context = blocks === null ? null : contextWindowFor(found, blocks, radius);
+  }
+
+  output(found);
 }
 
 /* --body wins over --body-file; "--body-file -" reads all of stdin, which
@@ -406,24 +449,94 @@ async function commandCreate(context, options) {
   output(created);
 }
 
+/* `reply` is the one command that acts on a thread. Steps run in the fixed
+ * order decided by planReply: re-anchor, reply, resolve or undo. Each step is
+ * one request to an existing endpoint; there is no transaction, so on failure
+ * the steps that already took effect are written to stdout before the error,
+ * which lets a caller re-run knowing what is left. */
 async function commandReply(context, options) {
-  const [id] = positionalIds(options);
-  if (id === undefined) {
-    throw new Error('Usage: omk.mjs reply <id> --body <text> | --body-file <path>');
+  const ids = positionalIds(options);
+  if (ids.length === 0) {
+    throw new Error(
+      'Usage: omk.mjs reply <id> [--quote TEXT] [--body TEXT | --body-file PATH] [--resolve | --undo] [--project ID|NAME|PATH]'
+    );
   }
-  const body = resolveBody(options);
-  if (body === undefined) throw new Error('--body is required');
+  // `resolve` used to take several ids; replying to several threads in one
+  // call is a different operation, so point the caller at batch-resolve.
+  if (ids.length > 1) {
+    throw new Error(
+      'reply acts on one annotation — use batch-resolve for several threads'
+    );
+  }
+  const [id] = ids;
 
-  const updated = await apiPost(context, `/api/annotations/${id}/notes`, {
-    body,
-    ...writeIdentity(options),
-  });
+  const steps = planReply(options);
+  // Read and validate the body before touching the server: a bad --body-file
+  // or a blank body must not leave an earlier re-anchor applied. The server
+  // trims the body and rejects an empty one, so fail here instead.
+  const body = steps.includes('reply') ? resolveBody(options) : undefined;
+  if (
+    steps.includes('reply') &&
+    (typeof body !== 'string' || body.trim() === '')
+  ) {
+    throw new Error('Note body must not be blank');
+  }
 
-  output(updated);
+  const applied = [];
+  let annotation = null;
+  let previousSnapshot;
+
+  for (const step of steps) {
+    try {
+      if (step === 're-anchor') {
+        const found = await findAnnotation(context, options, id);
+        previousSnapshot = found.snapshot;
+        const markdown = await fetchFileContent(
+          context,
+          found.projectId,
+          found.relativePath
+        );
+        const anchor = buildAnchorFromMarkdown(markdown, options.quote);
+        annotation = await apiPut(
+          context,
+          `/api/annotations/${id}/anchor`,
+          { anchor }
+        );
+      } else if (step === 'reply') {
+        annotation = await apiPost(context, `/api/annotations/${id}/notes`, {
+          body,
+          ...writeIdentity(options),
+        });
+      } else {
+        annotation = await apiPut(
+          context,
+          `/api/annotations/${id}/resolved`,
+          { resolved: step === 'resolve' }
+        );
+      }
+    } catch (error) {
+      if (applied.length > 0) {
+        output({
+          applied,
+          annotation,
+          failed: step,
+          error: error.message,
+        });
+      }
+      throw error;
+    }
+    applied.push(step);
+  }
+
+  const result = { ...annotation, applied };
+  if (steps.includes('re-anchor')) {
+    result.previousSnapshot = previousSnapshot ?? null;
+  }
+  output(result);
 }
 
-/* Shared batch cores: the batch branch of resolve/delete and the dedicated
- * batch-* commands hit the same endpoints through one path. */
+/* Shared batch cores: the batch branch of delete and the dedicated batch-*
+ * commands hit the same endpoints through one path. */
 async function batchResolveIds(context, options, ids) {
   const project = await resolveProject(context, options);
   const result = await apiPost(context, '/api/annotations/batch-resolve', {
@@ -441,26 +554,6 @@ async function batchDeleteIds(context, options, ids) {
     ids,
   });
   output(result);
-}
-
-async function commandResolve(context, options) {
-  const ids = positionalIds(options);
-  if (ids.length === 0) throw new Error('Usage: omk.mjs resolve <id...> [--undo]');
-
-  const resolved = !options.undo;
-
-  if (ids.length > 1 && options.project !== undefined) {
-    await batchResolveIds(context, options, ids);
-    return;
-  }
-
-  const results = [];
-  for (const id of ids) {
-    results.push(
-      await apiPut(context, `/api/annotations/${id}/resolved`, { resolved })
-    );
-  }
-  output(ids.length === 1 ? results[0] : results);
 }
 
 async function commandDelete(context, options) {
@@ -503,13 +596,14 @@ Usage:
   omk.mjs login [--url URL] [--username U] [--label L]
 ${PROJECTS_USAGE}
   omk.mjs list [--file PATH] [--project ID|NAME|PATH] [--author A]
-               [--resolved | --unresolved] [--orphans]
+               [--resolved | --unresolved] [--orphans] [--outdated]
                [--new | --since TIMESTAMP] [--text QUERY]
   omk.mjs show <id> [--project ID|NAME|PATH] [--context N]
   omk.mjs create --file PATH (--body TEXT | --body-file PATH) [--quote TEXT]
                  [--author NAME] [--human] [--project ID|NAME|PATH]
-  omk.mjs reply <id> (--body TEXT | --body-file PATH) [--author NAME] [--human]
-  omk.mjs resolve <id...> [--undo] [--project ID|NAME|PATH]
+  omk.mjs reply <id> [--quote TEXT] [--body TEXT | --body-file PATH]
+                 [--resolve | --undo] [--author NAME] [--human]
+                 [--project ID|NAME|PATH]
   omk.mjs delete <id...> [--project ID|NAME|PATH]
   omk.mjs batch-resolve <id...> --project ID|NAME|PATH [--undo]
   omk.mjs batch-delete <id...> --project ID|NAME|PATH
@@ -530,6 +624,15 @@ Behavior:
     client-side from rendered text. --quote is matched after whitespace
     normalization against a single block. Without --quote the annotation
     anchors the whole file (one block segment per block).
+  - reply closes a thread in one call. At least one of --quote, --body,
+    --body-file, --resolve, or --undo is required, and --resolve and --undo
+    are mutually exclusive. Steps run in the fixed order re-anchor (--quote),
+    reply (--body / --body-file), then resolve or undo. Each step calls one
+    existing endpoint; the command stops at the first failure. Success output
+    is the Annotation returned by the last step plus "applied" (the steps that
+    ran, in order) and, after a re-anchor, "previousSnapshot". If a later step
+    fails, stdout carries {"applied","annotation","failed","error"} for the
+    steps that took effect, and the usual error goes to stderr.
   - Writes default to author "agent" with isAgent: true. --author sets the
     name; --human sets isAgent: false and defaults the author to "human".
     --body-file PATH (or "-" for stdin) supplies the body when --body is absent.
@@ -562,6 +665,14 @@ Behavior:
     (N >= 0) adds a "context" array with N blocks on each side of every
     anchored block (0 keeps only the anchored blocks; null when the file
     cannot be read).
+  - list --file and show judge each Anchor against the current file and add
+    an "outdated" field: true when the Anchor no longer matches, false when it
+    still does, and null when the file cannot be read (binary, truncated, or
+    any error). This is the CLI's approximation of the Preview's Outdated
+    state, computed on its own block model. list --outdated keeps only the
+    outdated: true rows; it requires --file because judging the project-wide
+    list would mean reading every annotated file, so that list has no
+    "outdated" field at all. show fetches the file once even with --context.
 `;
 
 const COMMANDS = new Set([
@@ -572,7 +683,6 @@ const COMMANDS = new Set([
   'show',
   'create',
   'reply',
-  'resolve',
   'delete',
   'batch-resolve',
   'batch-delete',
@@ -623,9 +733,6 @@ async function main(argv) {
       break;
     case 'reply':
       await commandReply(context, options);
-      break;
-    case 'resolve':
-      await commandResolve(context, options);
       break;
     case 'delete':
       await commandDelete(context, options);
