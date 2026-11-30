@@ -46,29 +46,37 @@
 }
 
 /* Structural invariants. These are independent of the body Table Wrapping
-   preference and of visual custom styles: the copied table keeps intrinsic,
-   shrink-to-fit sizing and normal cell wrapping, while unbreakable content
-   overflows into the content area's horizontal scrolling. */
-.expanded-table-content table {
+   preference and of visual custom styles. The scoped Custom Stylesheet can
+   only reach inside `.expanded-table-markdown`; these selectors deliberately
+   outrank that scope (two classes plus an element) and use `!important` so
+   user CSS stays visual instead of redefining sizing, wrapping, or sticky
+   headers. The scrolling container itself lives outside the Markdown view, so
+   custom CSS cannot touch its overflow either. */
+.expanded-table-content .expanded-table-markdown {
+  overflow: visible !important;
+}
+
+.expanded-table-content .expanded-table-markdown table {
   width: auto !important;
   max-width: 100% !important;
   table-layout: auto !important;
   margin: 0;
 }
 
-.expanded-table-content th,
-.expanded-table-content td {
-  white-space: var(--md-table-white-space, normal) !important;
-  word-break: normal;
-  overflow-wrap: normal;
+.expanded-table-content .expanded-table-markdown th,
+.expanded-table-content .expanded-table-markdown td {
+  white-space: normal !important;
+  word-break: normal !important;
+  overflow-wrap: normal !important;
 }
 
-/* Column headers stay visible while tall tables scroll vertically. */
-.expanded-table-content thead th {
-  position: sticky;
-  top: 0;
+/* Column headers stay visible while tall tables scroll vertically. The
+   background comes from the Markdown view's normal header styling, which
+   custom visual rules may still restyle. */
+.expanded-table-content .expanded-table-markdown thead th {
+  position: sticky !important;
+  top: 0 !important;
   z-index: 1;
-  background: var(--color-bg-subtle);
 }
 
 @media (max-width: 768px) {

@@ -1414,6 +1414,7 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
         {(table) => (
           <ExpandedTableDialog
             table={table()}
+            theme={props.theme}
             onClose={closeExpandedTable}
             onFileOpen={openFileFromExpandedTable}
             onAnchorNavigate={navigateFromExpandedTable}

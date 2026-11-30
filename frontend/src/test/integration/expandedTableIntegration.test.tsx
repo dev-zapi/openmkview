@@ -4,6 +4,7 @@ import { render, waitFor, fireEvent } from '@solidjs/testing-library';
 import MarkdownView from '../../components/MarkdownView';
 import { assignBlockAnchors } from '../../utils/annotationBlocks';
 import { normalizeBlockText } from '../../utils/blockModel';
+import { applyCustomStylesheet } from '../../utils/settings';
 import type { Annotation } from '../../types';
 
 global.fetch = vi.fn();
@@ -701,5 +702,76 @@ describe('Expanded Table navigation and stale content', () => {
 
     await waitFor(() => expect(expandedTableDialog()).toBeNull());
     expect(originFocus).not.toHaveBeenCalled();
+  });
+});
+
+describe('Expanded Table visual settings', () => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    (global.fetch as any).mockReset();
+    const { annotationStore } = await import('../../stores/annotationStore');
+    annotationStore.reset();
+  });
+
+  afterEach(() => {
+    document.documentElement.removeAttribute('data-table-density');
+    document.documentElement.removeAttribute('data-table-wrap');
+    document.documentElement.style.removeProperty('--markdown-size');
+    document.getElementById('omkv-custom-stylesheet')?.remove();
+  });
+
+  it('renders the copied table inside the current Markdown theme context', async () => {
+    const { container } = render(() => <MarkdownView content={TABLE} theme="light" />);
+    const dialog = await openFirstExpandedTable(container);
+
+    const markdown = dialog.querySelector<HTMLElement>('.markdown-view');
+    expect(markdown).toBeTruthy();
+    expect(markdown!.getAttribute('data-theme')).toBe('light');
+    expect(markdown!.querySelector('table')).toBeTruthy();
+
+    // The Custom Stylesheet is scoped to .markdown-view; the dialog chrome
+    // itself must stay outside that scope so the stylesheet cannot reach the
+    // application shell.
+    expect(dialog.classList.contains('markdown-view')).toBe(false);
+    expect(dialog.querySelector('.expanded-table-header')?.closest('.markdown-view')).toBeNull();
+    expect(dialog.querySelector('h2')?.closest('.markdown-view')).toBeNull();
+  });
+
+  it('updates theme, typography, density, and Custom Stylesheet while open without recreating the copy', async () => {
+    const [theme, setTheme] = createSignal<'light' | 'dark'>('light');
+    const { container } = render(() => <MarkdownView content={TABLE} theme={theme()} />);
+    const dialog = await openFirstExpandedTable(container);
+    const tableBefore = dialog.querySelector('table')!;
+    const markdownBefore = dialog.querySelector<HTMLElement>('.markdown-view')!;
+
+    // Visual-only changes: none of these may close the dialog or swap content.
+    document.documentElement.setAttribute('data-table-density', 'large');
+    document.documentElement.setAttribute('data-table-wrap', 'nowrap');
+    document.documentElement.style.setProperty('--markdown-size', '19px');
+    applyCustomStylesheet('td { color: rgb(7, 123, 231); }');
+    setTheme('dark');
+
+    await waitFor(() =>
+      expect(dialog.querySelector<HTMLElement>('.markdown-view')?.getAttribute('data-theme')).toBe(
+        'dark'
+      )
+    );
+    expect(expandedTableDialog()).toBe(dialog);
+    expect(dialog.querySelector('table')).toBe(tableBefore);
+    expect(dialog.querySelector('.markdown-view')).toBe(markdownBefore);
+    expect(dialog.textContent).toContain('Alpha');
+
+    // The Custom Stylesheet stays wrapped in the established scoped form, and
+    // the dialog's table now lives inside the only element it can reach.
+    const style = document.getElementById('omkv-custom-stylesheet');
+    expect(style?.textContent).toContain('@scope (.markdown-view)');
+    expect(style?.textContent).toContain('rgb(7, 123, 231)');
+    expect(markdownBefore.contains(tableBefore)).toBe(true);
+
+    // The original body table and persisted preferences stay untouched.
+    expect(container.querySelector('.table-wrapper table')).toBeTruthy();
+    expect(document.documentElement.getAttribute('data-table-density')).toBe('large');
+    expect(document.documentElement.getAttribute('data-table-wrap')).toBe('nowrap');
   });
 });
