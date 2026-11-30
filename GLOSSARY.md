@@ -97,11 +97,11 @@ A thread attached to rendered Markdown content — either to a selected text ran
 _Avoid_: comment, 评论, review note, margin note, footnote
 
 **Anchor**:
-The reference from an Annotation to document content: the selected text plus surrounding context excerpts, or a block's text plus heading path for whole-block annotations. Re-located by fuzzy matching when the document loads; never a bare line number.
+The reference from an Annotation to document content: the selected text plus surrounding context excerpts, or a block's text plus heading path for whole-block annotations. A text Anchor re-locates by fuzzy matching when the document loads, but only within a block that is unchanged or still recognisably the same block; it is never followed into a different block. A whole-block Anchor resolves against a complete block that equals its stored text. Never a bare line number. See `docs/adr/0005-quote-anchors-for-annotations.md`.
 _Avoid_: position, offset, 行号引用, location reference
 
 **Outdated**:
-The visible state of an Annotation whose Anchor no longer matches the document after edits. Kept and displayed with a badge rather than silently dropped or mispositioned, and it stays so until it is Re-anchored or Resolved. The Preview decides it when the document renders; the omk CLI answers the same question for an agent, by approximation.
+The visible state of an Annotation whose Anchor no longer matches the document after edits — including a quote that survives only in a different block. Kept and displayed with a badge rather than silently dropped or mispositioned, and it stays so until it is Re-anchored or Resolved. The Preview decides it when the document renders; the omk CLI answers the same question for an agent, by approximation.
 _Avoid_: stale, orphan, broken, 失效批注
 
 **Re-anchor**:
