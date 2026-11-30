@@ -1,0 +1,103 @@
+/* The shared DialogContent supplies the fixed modal shell, motion, overlay,
+   focus trap, and close behavior. This dialog adjusts its box so the copied
+   table keeps its intrinsic width, is capped by the viewport with gutters, and
+   scrolls inside a single content region. The doubled class outranks the
+   primitive's utility classes deterministically. */
+.expanded-table-dialog.expanded-table-dialog {
+  display: flex;
+  flex-direction: column;
+  /* Shrink to the table's intrinsic width, then clamp by the viewport. Using
+     max-content (not fit-content) avoids the 50% available width implied by
+     the primitive's left:50% positioning. */
+  width: max-content;
+  max-width: calc(100vw - 48px);
+  max-height: calc(var(--app-height, 100vh) - 48px);
+  padding: 0;
+  overflow: hidden;
+}
+
+.expanded-table-header {
+  flex: 0 0 auto;
+  padding: 12px 48px 12px 16px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.expanded-table-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text-h);
+}
+
+/* The table content area is the only scrolling region. Both axes scroll here,
+   so the dialog header and close action never move out of reach. */
+.expanded-table-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+/* Padding sits on an inner surface so the scrollable overflow includes both
+   table edges. No top padding keeps the sticky header flush with the
+   scrollport. */
+.expanded-table-table {
+  padding: 0 16px 16px;
+}
+
+/* Structural invariants. These are independent of the body Table Wrapping
+   preference and of visual custom styles. The scoped Custom Stylesheet can
+   only reach inside `.expanded-table-markdown`; these selectors deliberately
+   outrank that scope (two classes plus an element) and use `!important` so
+   user CSS stays visual instead of redefining sizing, wrapping, or sticky
+   headers. The scrolling container itself lives outside the Markdown view, so
+   custom CSS cannot touch its overflow either. */
+.expanded-table-content .expanded-table-markdown {
+  position: static !important;
+  width: auto !important;
+  max-width: none !important;
+  overflow: visible !important;
+}
+
+.expanded-table-content .expanded-table-markdown table {
+  width: auto !important;
+  max-width: 100% !important;
+  table-layout: auto !important;
+  margin: 0;
+}
+
+.expanded-table-content .expanded-table-markdown th,
+.expanded-table-content .expanded-table-markdown td {
+  white-space: normal !important;
+  word-break: normal !important;
+  overflow-wrap: normal !important;
+}
+
+/* Column headers stay visible while tall tables scroll vertically. The
+   background comes from the Markdown view's normal header styling, which
+   custom visual rules may still restyle. */
+.expanded-table-content .expanded-table-markdown thead th {
+  position: sticky !important;
+  top: 0 !important;
+  z-index: 1;
+}
+
+/* Raw author HTML may express its header cells as the first row without a
+   semantic thead. Treat those th cells as sticky too. GFM tables keep their
+   thead and are excluded, so this only adds behavior for raw tables. */
+.expanded-table-content .expanded-table-markdown table:not(:has(thead)) tr:first-child > th {
+  position: sticky !important;
+  top: 0 !important;
+  z-index: 1;
+}
+
+@media (max-width: 768px) {
+  .expanded-table-dialog.expanded-table-dialog {
+    max-width: calc(100vw - 24px);
+    max-height: calc(var(--app-height, 100vh) - 24px);
+  }
+
+  .expanded-table-table {
+    padding: 0 8px 8px;
+  }
+}

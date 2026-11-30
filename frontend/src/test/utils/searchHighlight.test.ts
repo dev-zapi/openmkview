@@ -27,6 +27,42 @@ describe('searchHighlight utils', () => {
     expect(matches[1].classList.contains('search-match-current')).toBe(true);
   });
 
+  it('does not index injected table action chrome', () => {
+    const root = document.createElement('div');
+    root.innerHTML =
+      '<div class="table-wrapper">' +
+      '<div class="table-action-row">Expand table</div>' +
+      '<table><thead><tr><th>Name</th></tr></thead>' +
+      '<tbody><tr><td>Alpha</td></tr></tbody></table>' +
+      '</div>';
+
+    const matches = highlightSearchMatches(root, 'Expand');
+
+    expect(matches).toHaveLength(0);
+    expect(root.textContent).toContain('Alpha');
+  });
+
+  it('still indexes pre-existing code and copy chrome, unlike the table action row', () => {
+    const root = document.createElement('div');
+    root.innerHTML =
+      '<div class="code-block-wrapper">' +
+      '<div class="code-block-header">JavaScript</div>' +
+      '<button class="copy-button">Copy</button>' +
+      '<pre><code>const answer = 42;</code></pre>' +
+      '</div>' +
+      '<div class="table-wrapper">' +
+      '<div class="table-action-row">Expand table</div>' +
+      '<table><tbody><tr><td>Alpha</td></tr></tbody></table>' +
+      '</div>';
+
+    // Only the new table action is excluded from search; unrelated injected
+    // chrome keeps its long-standing searchable behavior.
+    expect(highlightSearchMatches(root, 'JavaScript')).toHaveLength(1);
+    expect(highlightSearchMatches(root, 'Copy')).toHaveLength(1);
+    expect(highlightSearchMatches(root, 'Expand')).toHaveLength(0);
+    expect(highlightSearchMatches(root, 'Alpha')).toHaveLength(1);
+  });
+
   it('clears existing highlight marks', () => {
     const root = document.createElement('div');
     root.innerHTML = '<p>preview search preview</p>';

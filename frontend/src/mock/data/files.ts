@@ -1,5 +1,60 @@
 import type { FileContent } from '../../types';
 
+// E2E fixture for Expanded Table geometry (ticket #58): a narrow table, wide
+// prose, unbreakable tokens, and a tall table in one document.
+const expandedTableFixtureRows = Array.from(
+  { length: 60 },
+  (_, index) => `| Tall row ${index + 1} | Tall value ${index + 1} |`,
+);
+// Raw author HTML whose header cells live in the first row without a
+// semantic `<thead>`; the browser parses them into an implicit tbody.
+const expandedTableRawRows = Array.from(
+  { length: 40 },
+  (_, index) => `<tr><td>Raw row ${index + 1}</td><td>Raw value ${index + 1}</td></tr>`,
+);
+const expandedTableFixtureContent = [
+  '# Expanded Table geometry fixture',
+  '',
+  '## Narrow table',
+  '',
+  '| Narrow A | Narrow B |',
+  '| --- | --- |',
+  '| tiny | short |',
+  '',
+  '## Wide prose table',
+  '',
+  '| Wide one | Wide two | Wide three | Wide four |',
+  '| --- | --- | --- | --- |',
+  '| This long sentence wraps only after the expanded table reaches the viewport cap. | Another long sentence with plenty of ordinary words so the cell can wrap across several lines. | A third long prose cell so the table has real width. | A fourth long prose cell so the table exceeds the viewer column. |',
+  '',
+  '## Aligned table',
+  '',
+  '| Align left | Align center | Align right |',
+  '| :--- | :---: | ---: |',
+  '| Left value | Center value | Right value |',
+  '',
+  '## Long token table',
+  '',
+  '| Token kind | Value |',
+  '| --- | --- |',
+  `| Long URL | https://example.com/${'a'.repeat(240)} |`,
+  `| Inline code | \`${'b'.repeat(200)}\` |`,
+  '',
+  '## Tall table',
+  '',
+  '| Tall one | Tall two |',
+  '| --- | --- |',
+  ...expandedTableFixtureRows,
+  '',
+  '## Raw header table',
+  '',
+  '<table>',
+  '<tr><th>Raw one</th><th>Raw two</th></tr>',
+  ...expandedTableRawRows,
+  '</table>',
+  '',
+].join('\n');
+
 export const mockFileContents: Record<string, FileContent> = {
   '/docs/diagrams.md': {
     content: `# Diagrams
@@ -295,6 +350,13 @@ export {
     fileName: 'index.md',
     path: '/src/pages/index.md',
     fileSize: 512,
+    lastModified: new Date().toISOString(),
+  },
+  '/src/pages/tables.md': {
+    content: expandedTableFixtureContent,
+    fileName: 'tables.md',
+    path: '/src/pages/tables.md',
+    fileSize: expandedTableFixtureContent.length,
     lastModified: new Date().toISOString(),
   },
   '/src/pages/guide/getting-started.md': {

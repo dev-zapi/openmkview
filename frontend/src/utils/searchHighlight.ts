@@ -1,6 +1,10 @@
-import { collectTextNodes, ANNOTATION_HIGHLIGHT_ATTR } from './rangeHighlight';
+import {
+  collectTextNodes,
+  ANNOTATION_HIGHLIGHT_ATTR,
+  TABLE_ACTION_ROW_SELECTOR,
+} from './rangeHighlight';
 
-const SEARCH_MARK_ATTR = 'data-search-highlight';
+export const SEARCH_MARK_ATTR = 'data-search-highlight';
 const SEARCH_MATCH_CLASS = 'search-match';
 const SEARCH_MATCH_CURRENT_CLASS = 'search-match-current';
 
@@ -14,6 +18,13 @@ const shouldSkipTextNode = (node: Text): boolean => {
 
   // Search must not retokenize annotated text; annotation offsets stay valid.
   if (parent.closest(`mark[${ANNOTATION_HIGHLIGHT_ATTR}]`)) {
+    return true;
+  }
+
+  // The new Expand table action row is injected UI chrome and never document
+  // content. Other chrome (code headers, copy buttons, diagram toggles) stays
+  // searchable so this feature does not change existing search behavior.
+  if (parent.closest(TABLE_ACTION_ROW_SELECTOR)) {
     return true;
   }
 

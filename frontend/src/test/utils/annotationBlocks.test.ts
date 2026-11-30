@@ -16,6 +16,12 @@ function createRoot(html: string): HTMLElement {
   return root;
 }
 
+function tableBlocks(html: string) {
+  return assignBlockAnchors(createRoot(html)).filter(
+    (block) => block.model.type === 'table'
+  );
+}
+
 describe('annotationBlocks', () => {
   it('assigns deterministic block ids to identical content', () => {
     const html = '<h1>Title</h1><p>Hello world</p>';
@@ -92,6 +98,44 @@ describe('annotationBlocks', () => {
 
     expect(blocks[0].model.type).toBe('table');
     expect(blocks[0].model.text).toBe('Name');
+  });
+
+  it('keeps raw HTML table identity stable when normalized into the wrapper', () => {
+    const table =
+      '<table><thead><tr><th>Name</th></tr></thead>' +
+      '<tbody><tr><td>Alpha</td></tr></tbody></table>';
+    const attributed =
+      '<table class="data" align="left"><thead><tr><th>Name</th></tr></thead>' +
+      '<tbody><tr><td>Alpha</td></tr></tbody></table>';
+
+    const [bare] = tableBlocks(`<h1>Raw</h1>${table}`);
+    const [attributedBlock] = tableBlocks(`<h1>Raw</h1>${attributed}`);
+    const [wrapped] = tableBlocks(
+      `<h1>Raw</h1><div class="table-wrapper">${table}</div>`
+    );
+
+    // Normalization changes the DOM edge, never the Annotation identity.
+    expect(bare.model).toEqual(wrapped.model);
+    expect(attributedBlock.model).toEqual(wrapped.model);
+    expect(wrapped.model.type).toBe('table');
+    expect(wrapped.model.text).toBe('NameAlpha');
+    expect(wrapped.model.headingPath).toEqual(['Raw']);
+  });
+
+  it('preserves occurrence ordering for repeated raw HTML tables', () => {
+    const table =
+      '<table><thead><tr><th>Name</th></tr></thead>' +
+      '<tbody><tr><td>Alpha</td></tr></tbody></table>';
+
+    const [rawFirst, rawSecond] = tableBlocks(`<h1>Raw</h1>${table}${table}`);
+    const [wrappedFirst, wrappedSecond] = tableBlocks(
+      `<h1>Raw</h1><div class="table-wrapper">${table}</div>` +
+        `<div class="table-wrapper">${table}</div>`
+    );
+
+    expect(rawFirst.model.id).toBe(wrappedFirst.model.id);
+    expect(rawSecond.model.id).toBe(wrappedSecond.model.id);
+    expect(rawFirst.model.id).not.toBe(rawSecond.model.id);
   });
 
   it('builds a versioned whole-block anchor payload', () => {

@@ -3,6 +3,7 @@ import { Portal } from 'solid-js/web';
 import { highlightCode, getHighlighter } from '../services/shikiService';
 import { renderDiagram, type DiagramType } from '../services/diagramService';
 import DiagramZoomModal from './DiagramZoomModal';
+import ExpandedTableDialog from './ExpandedTableDialog';
 import type { ZoomDiagramSource } from '../services/diagramZoomService';
 import type { Annotation, AnnotationAnchor, Heading } from '../types';
 import { parseFrontmatter, hasFrontmatter } from '../utils/frontmatter';
@@ -21,6 +22,7 @@ import { anchorFromSelection } from '../utils/selectionAnchor';
 import { anchorExcerpt } from '../utils/anchorScoring';
 import { resolveAnchor } from '../utils/anchorResolver';
 import { createMarkdownPipeline, sanitizeMarkdownHtml } from '../utils/sanitizedMarkdown';
+import { cloneExpandedTable } from '../utils/expandedTable';
 import { annotationStore } from '../stores/annotationStore';
 import AnnotationThread from './AnnotationThread';
 import FrontmatterPanel from './FrontmatterPanel';
@@ -40,6 +42,7 @@ interface MarkdownViewProps {
 
 const TOUCH_LONG_PRESS_MS = 500;
 const TOUCH_LONG_PRESS_MOVE_TOLERANCE = 10;
+const EXPAND_TABLE_BUTTON_SELECTOR = 'button[aria-label="Expand table"]';
 
 const MarkdownView: Component<MarkdownViewProps> = (props) => {
   let containerRef: HTMLDivElement | undefined;
@@ -48,8 +51,119 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
   const [isRendering, setIsRendering] = createSignal(false);
   const [zoomModalOpen, setZoomModalOpen] = createSignal(false);
   const [zoomSource, setZoomSource] = createSignal<ZoomDiagramSource | null>(null);
+  const [expandedTable, setExpandedTable] = createSignal<HTMLTableElement | null>(null);
+  let expandTableOrigin: HTMLButtonElement | undefined;
+  let expandTableOriginOrdinal = -1;
+  let expandTableDocumentIdentity: string | undefined;
   let searchMatches: HTMLElement[] = [];
   let renderTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** File/document identity; visual-only props are intentionally excluded. */
+  const documentIdentity = () =>
+    [props.projectId ?? '', props.currentFilePath ?? '', props.content].join('\u0000');
+
+  /** Stable position of an Expand action among the body's table actions. */
+  const expandButtonOrdinal = (button: HTMLButtonElement): number => {
+    if (!contentRef) return -1;
+    return Array.from(
+      contentRef.querySelectorAll<HTMLButtonElement>(EXPAND_TABLE_BUTTON_SELECTOR),
+    ).indexOf(button);
+  };
+
+  /** Opens a detached read-only copy so later body renders cannot stale it. */
+  const openExpandedTable = (source: HTMLTableElement, origin: HTMLButtonElement) => {
+    expandTableOrigin = origin;
+    expandTableOriginOrdinal = expandButtonOrdinal(origin);
+    expandTableDocumentIdentity = documentIdentity();
+    setExpandedTable(cloneExpandedTable(source));
+  };
+
+  /**
+   * Ordinary dismissal restores focus. A visual-only rerender replaces the
+   * originating button with a new node, so fall back to the action at the same
+   * table/action ordinal. A document change owns focus instead.
+   */
+  const closeExpandedTableRestoringFocus = () => {
+    const origin = expandTableOrigin;
+    const originOrdinal = expandTableOriginOrdinal;
+    const originDocumentIdentity = expandTableDocumentIdentity;
+    expandTableOrigin = undefined;
+    expandTableOriginOrdinal = -1;
+    expandTableDocumentIdentity = undefined;
+    setExpandedTable(null);
+
+    queueMicrotask(() => {
+      // Stale content must not redirect focus to a detached or replacement node.
+      if (documentIdentity() !== originDocumentIdentity) return;
+      if (origin?.isConnected) {
+        origin.focus();
+        return;
+      }
+      if (!contentRef || originOrdinal < 0) return;
+      contentRef.querySelectorAll<HTMLButtonElement>(EXPAND_TABLE_BUTTON_SELECTOR)[
+        originOrdinal
+      ]?.focus();
+    });
+  };
+
+  /**
+   * Navigation and stale-content dismissal must not return focus: the origin
+   * may be gone, and focus belongs to the destination or the remaining UI.
+   */
+  const closeExpandedTableWithoutFocus = () => {
+    expandTableOrigin = undefined;
+    expandTableOriginOrdinal = -1;
+    expandTableDocumentIdentity = undefined;
+    setExpandedTable(null);
+  };
+
+  const openFileFromExpandedTable = (path: string) => {
+    closeExpandedTableWithoutFocus();
+    props.onFileOpen?.(path);
+  };
+
+  /** Closes the dialog, then reveals the in-document target in the Markdown body. */
+  const navigateFromExpandedTable = (hash: string) => {
+    closeExpandedTableWithoutFocus();
+    if (!contentRef) return;
+
+    let id = hash;
+    try {
+      id = decodeURIComponent(hash);
+    } catch {
+      id = hash;
+    }
+
+    if (!id) {
+      if (typeof contentRef.scrollIntoView === 'function') {
+        contentRef.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+      return;
+    }
+
+    // Search inside the body only: the dialog's detached copy may share ids.
+    const target = Array.from(contentRef.querySelectorAll<HTMLElement>('[id]')).find(
+      (element) => element.id === id,
+    );
+    if (!target) return;
+
+    revealTarget(target);
+  };
+
+  // A different file or document body must never leave a stale copy open.
+  // Theme and other visual-only changes are intentionally not part of this
+  // identity, so the open dialog keeps tracking the live styling context.
+  let lastDocumentIdentity: string | undefined;
+  createEffect(() => {
+    const identity = documentIdentity();
+    if (lastDocumentIdentity === undefined) {
+      lastDocumentIdentity = identity;
+      return;
+    }
+    if (identity === lastDocumentIdentity) return;
+    lastDocumentIdentity = identity;
+    if (untrack(expandedTable)) closeExpandedTableWithoutFocus();
+  });
 
   interface ComposerPanel {
     mode: 'composer';
@@ -219,6 +333,25 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
       current = current.parentElement;
     }
     return null;
+  };
+
+  /**
+   * Scrolls the nearest scrollable ancestor so `target` is in view, then makes
+   * it the focus target. Shared by in-document navigation paths.
+   */
+  const revealTarget = (target: HTMLElement, scrollTarget: HTMLElement = target) => {
+    const scroller = findScrollableAncestor(scrollTarget);
+    if (scroller && typeof scroller.scrollTo === 'function') {
+      const rect = target.getBoundingClientRect();
+      const containerRect = scroller.getBoundingClientRect();
+      const offsetTop = Math.max(0, rect.top - containerRect.top + scroller.scrollTop - 60);
+      scroller.scrollTo({ top: offsetTop, behavior: 'smooth' });
+    } else if (typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    target.setAttribute('tabindex', '-1');
+    target.focus({ preventScroll: true });
   };
 
   const onContentClick = (event: MouseEvent) => {
@@ -642,22 +775,8 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
       }
 
       const scrollTarget = block ?? (target.closest('.annotation-block') as HTMLElement | null);
-      const scroller = findScrollableAncestor(scrollTarget ?? target);
-      if (scroller) {
-        const rect = target.getBoundingClientRect();
-        const containerRect = scroller.getBoundingClientRect();
-        const offsetTop = Math.max(
-          0,
-          rect.top - containerRect.top + scroller.scrollTop - 60,
-        );
-        scroller.scrollTo({ top: offsetTop, behavior: 'smooth' });
-      } else {
-        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
-
       target.classList.add('annotation-jump-target');
-      target.setAttribute('tabindex', '-1');
-      target.focus({ preventScroll: true });
+      revealTarget(target, scrollTarget ?? target);
       setTimeout(() => target.classList.remove('annotation-jump-target'), 1600);
 
       // Consume the request so a remount cannot replay it.
@@ -973,6 +1092,51 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
     });
   };
 
+  /**
+   * Wrap every Markdown body table in the shared table wrapper and add the
+   * Expand table action row. The wrapper is the Annotation block; its content
+   * text comes only from the table, so this injected chrome never affects
+   * search or Anchor ranges. Idempotent for repeated preparation passes.
+   */
+  const setupTableExpandActions = (container: HTMLElement) => {
+    const tables = Array.from(container.querySelectorAll('table'));
+    for (const table of tables) {
+      if (table.closest('.table-wrapper')) continue;
+      if (table.closest('.code-block-wrapper')) continue;
+
+      const wrapper = document.createElement('div');
+      wrapper.className = 'table-wrapper';
+      table.parentNode?.insertBefore(wrapper, table);
+
+      // The action row sits outside the horizontal scroll container so it
+      // stays put while a wide table scrolls underneath.
+      const scroll = document.createElement('div');
+      scroll.className = 'table-scroll';
+      scroll.appendChild(table);
+
+      const actionRow = document.createElement('div');
+      actionRow.className = 'table-action-row';
+
+      const expandButton = document.createElement('button');
+      expandButton.type = 'button';
+      expandButton.className = 'table-expand-btn';
+      expandButton.setAttribute('aria-label', 'Expand table');
+      expandButton.title = 'Expand table';
+      expandButton.innerHTML =
+        '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>';
+
+      expandButton.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openExpandedTable(table, expandButton);
+      });
+
+      actionRow.appendChild(expandButton);
+      wrapper.appendChild(actionRow);
+      wrapper.appendChild(scroll);
+    }
+  };
+
   const renderMarkdown = async () => {
     const content = markdownBody();
     if (!content) {
@@ -993,9 +1157,6 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
       let html = await marked.parse(content) as string;
 
       html = sanitizeMarkdownHtml(html);
-
-      html = html.replace(/<table>/g, '<div class="table-wrapper"><table>')
-        .replace(/<\/table>/g, '</table></div>');
 
       const codeBlockRegex = /<pre class="shiki-code-block" data-lang="([^"]*)"><code class="language-[^"]*">([\s\S]*?)<\/code><\/pre>/g;
       const codeBlocks: { lang: string; code: string }[] = [];
@@ -1039,6 +1200,10 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
 
           // Setup internal link click handlers
           setupInternalLinkHandlers(containerRef);
+
+          // Normalize body tables and add the Expand table action. The
+          // Frontmatter panel is a sibling surface, not Markdown body content.
+          if (contentRef) setupTableExpandActions(contentRef);
 
           // Assign stable block identities and annotation markers.
           prepareAnnotationPass();
@@ -1271,6 +1436,17 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
               {renderChooser(current())}
             </div>
           </Portal>
+        )}
+      </Show>
+      <Show when={expandedTable()}>
+        {(table) => (
+          <ExpandedTableDialog
+            table={table()}
+            theme={props.theme}
+            onClose={closeExpandedTableRestoringFocus}
+            onFileOpen={openFileFromExpandedTable}
+            onAnchorNavigate={navigateFromExpandedTable}
+          />
         )}
       </Show>
       <DiagramZoomModal

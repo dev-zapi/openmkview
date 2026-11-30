@@ -5,7 +5,24 @@
  */
 
 export const ANNOTATION_HIGHLIGHT_ATTR = 'data-annotation-highlight';
+export const ANNOTATION_ID_ATTR = 'data-annotation-id';
 const ANNOTATION_MARK_SELECTOR = `mark[${ANNOTATION_HIGHLIGHT_ATTR}]`;
+
+/** The injected Expand table action row, shared with search/clone cleanup. */
+export const TABLE_ACTION_ROW_SELECTOR = '.table-action-row';
+
+/**
+ * Injected UI chrome is never document content. Shared by Annotation text
+ * indexing and Expanded Table clone cleanup.
+ */
+export const CHROME_SELECTOR = [
+  '.annotation-marker',
+  TABLE_ACTION_ROW_SELECTOR,
+  '.code-block-header',
+  '.copy-button',
+  '.diagram-toggle-btn',
+  '.diagram-zoom-btn',
+].join(',');
 
 export interface TextPosition {
   node: Text;
@@ -30,15 +47,8 @@ export interface RangeHighlightOptions {
   className?: string;
 }
 
-const CHROME_SELECTOR = [
-  '.annotation-marker',
-  '.code-block-header',
-  '.copy-button',
-  '.diagram-toggle-btn',
-  '.diagram-zoom-btn',
-].join(',');
-
-function isChromeText(node: Text): boolean {
+/** True when a text node belongs to injected UI chrome, not document content. */
+export function isChromeText(node: Text): boolean {
   return Boolean(node.parentElement?.closest(CHROME_SELECTOR));
 }
 
@@ -173,7 +183,7 @@ function createAnnotationMark(options: RangeHighlightOptions): HTMLElement {
   const ownerDocument = document;
   const mark = ownerDocument.createElement('mark');
   mark.setAttribute(ANNOTATION_HIGHLIGHT_ATTR, 'true');
-  mark.setAttribute('data-annotation-id', String(options.annotationId));
+  mark.setAttribute(ANNOTATION_ID_ATTR, String(options.annotationId));
   mark.className = ['annotation-text-highlight', options.className ?? '']
     .filter(Boolean)
     .join(' ');
