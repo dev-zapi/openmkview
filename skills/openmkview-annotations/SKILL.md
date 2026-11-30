@@ -31,7 +31,9 @@ CLI, so creating or re-anchoring an Annotation requires Node >= 18. A
 hand-built Anchor is accepted by the server (it only validates shape) but
 often resolves **Outdated** — especially whole-block anchors, quotes that span
 a soft line break, and ambiguous quotes — because resolution matches the
-*rendered* text, not the raw Markdown.
+*rendered* text, not the raw Markdown. Each text segment's `blockText` must be
+the whole block's rendered text, because an Anchor resolves only inside its own
+block — a quote that survives in another block does not keep it Active.
 
 ## Init first
 

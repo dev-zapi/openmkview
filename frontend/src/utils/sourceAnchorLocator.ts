@@ -3,6 +3,8 @@ import {
   blockMatchScore,
   findQuoteMatches,
   isObject,
+  occurrenceContextChars,
+  occurrenceIsSupported,
   occurrenceScore,
   outdatedFromAnchor,
   segmentAnchorText,
@@ -81,8 +83,23 @@ function locateTextSegment(
       return `${range.start}:${range.end}`;
     }
   );
+  if (!best) return null;
 
-  return best ? rangeForOccurrence(projection, best) : null;
+  // The chosen occurrence must sit in the block the Anchor was taken from; a
+  // surviving quote elsewhere is Outdated, not a silent jump (#50).
+  if (
+    !occurrenceIsSupported(
+      projection.blocks,
+      occurrences.map((occurrence) => projection.blocks[occurrence.candidate]),
+      projection.blocks[best.candidate],
+      segment,
+      occurrenceContextChars(projection.text, best, segment)
+    )
+  ) {
+    return null;
+  }
+
+  return rangeForOccurrence(projection, best);
 }
 
 function locateBlockSegment(
