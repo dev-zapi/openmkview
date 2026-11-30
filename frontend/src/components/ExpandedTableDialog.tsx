@@ -5,6 +5,11 @@ import './ExpandedTableDialog.css';
 export interface ExpandedTableDialogProps {
   /** A detached, already-sanitized copy of the originating table. */
   table: HTMLTableElement;
+  /**
+   * Current Markdown theme. Kept reactive so theme, typography, and
+   * Custom Stylesheet updates reach the open dialog without reopening it.
+   */
+  theme?: 'light' | 'dark';
   onClose: () => void;
   /** Resolved project-relative path from an internal file link. */
   onFileOpen?: (path: string) => void;
@@ -66,10 +71,16 @@ const ExpandedTableDialog: Component<ExpandedTableDialogProps> = (props) => {
           style={{ '--md-table-white-space': 'normal' }}
           onClick={handleContentClick}
         >
-          <div
-            class="expanded-table-table"
-            ref={(element) => element.replaceChildren(props.table)}
-          />
+          {/* A Markdown-view styling context lets the current theme, Markdown
+              typography, Table Density, and the scoped Custom Stylesheet apply
+              to the temporary copy. The dialog chrome stays outside it, so the
+              stylesheet keeps its established scope. */}
+          <div class="markdown-view expanded-table-markdown" data-theme={props.theme}>
+            <div
+              class="expanded-table-table"
+              ref={(element) => element.replaceChildren(props.table)}
+            />
+          </div>
         </div>
       </DialogContent>
     </Dialog>
