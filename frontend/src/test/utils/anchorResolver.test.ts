@@ -115,7 +115,31 @@ describe('anchorResolver utils', () => {
     });
   });
 
-  it('resolves when the quote survives a partial rewrite nearby', () => {
+  it('resolves when the quote survives a light rewrite nearby', () => {
+    const stored = block('blk-stale', 'An old observation in a paragraph.');
+    const rewritten = block('blk-current', 'An old observation in a fine paragraph.');
+    const resolution = resolveAnchor(
+      [rewritten],
+      textAnchor(textSegment(stored, 'old observation', { suffix: ' in a fine paragraph.' }))
+    );
+
+    expect(resolution).toEqual({
+      status: 'resolved',
+      segments: [
+        {
+          kind: 'text',
+          blockId: 'blk-current',
+          start: 3,
+          end: 18,
+          quote: 'old observation',
+        },
+      ],
+    });
+  });
+
+  it('reports Outdated when the surrounding block is heavily rewritten', () => {
+    // Most of the stored block is gone; the surviving quote does not witness
+    // that this is still the block the annotation was taken from (#50).
     const stored = block('blk-stale', 'An old observation in a paragraph.');
     const rewritten = block(
       'blk-current',
@@ -127,16 +151,8 @@ describe('anchorResolver utils', () => {
     );
 
     expect(resolution).toEqual({
-      status: 'resolved',
-      segments: [
-        {
-          kind: 'text',
-          blockId: 'blk-current',
-          start: 28,
-          end: 44,
-          quote: 'this observation',
-        },
-      ],
+      status: 'outdated',
+      snapshot: 'this observation',
     });
   });
 
@@ -399,6 +415,256 @@ describe('anchorResolver utils', () => {
           quote: 'hello',
         },
       ],
+    });
+  });
+
+  describe('block witness (#50)', () => {
+    it('reports Outdated when the block is deleted and an unrelated block holds the quote', () => {
+      // The stored block is gone. The surviving occurrence scores best only
+      // because it is the sole one, with a single space of context agreeing.
+      const stored = block('blk-stale', 'The deployment guide explains every step.');
+      const unrelated = block(
+        'blk-other',
+        'A completely unrelated paragraph that happens to mention every step.'
+      );
+      const resolution = resolveAnchor(
+        [unrelated],
+        textAnchor(
+          textSegment(stored, 'every step', { prefix: ' ' })
+        )
+      );
+
+      expect(resolution).toEqual({ status: 'outdated', snapshot: 'every step' });
+    });
+
+    it('resolves in place after a benign edit elsewhere in the block', () => {
+      const stored = block('blk-stale', 'The quick brown fox jumps over the lazy dog.');
+      const edited = block('blk-current', 'The quick brown fox jumps over the sleepy dog.');
+      const resolution = resolveAnchor(
+        [edited],
+        textAnchor(
+          textSegment(stored, 'quick brown fox', {
+            prefix: 'The ',
+            suffix: ' jumps over the lazy dog.',
+          })
+        )
+      );
+
+      expect(resolution).toEqual({
+        status: 'resolved',
+        segments: [
+          {
+            kind: 'text',
+            blockId: 'blk-current',
+            start: 4,
+            end: 19,
+            quote: 'quick brown fox',
+          },
+        ],
+      });
+    });
+
+    it('resolves when the block is split around the quote', () => {
+      const stored = block(
+        'blk-stale',
+        'The first section explains the setup and the second section explains the options.'
+      );
+      const first = block('blk-first', 'The first section explains the setup');
+      const second = block(
+        'blk-second',
+        'and the second section explains the options.'
+      );
+      const resolution = resolveAnchor(
+        [first, second],
+        textAnchor(
+          textSegment(stored, 'the setup', { prefix: 'The first section explains ' })
+        )
+      );
+
+      expect(resolution).toEqual({
+        status: 'resolved',
+        segments: [
+          {
+            kind: 'text',
+            blockId: 'blk-first',
+            start: 27,
+            end: 36,
+            quote: 'the setup',
+          },
+        ],
+      });
+    });
+
+    it('resolves when the block is merged with another paragraph', () => {
+      const stored = block(
+        'blk-stale',
+        'The introductory paragraph clearly sets context.'
+      );
+      const merged = block(
+        'blk-merged',
+        'The introductory paragraph clearly sets context. The details paragraph continues with more text here.'
+      );
+      const resolution = resolveAnchor(
+        [merged],
+        textAnchor(
+          textSegment(stored, 'sets context', {
+            prefix: 'The introductory paragraph clearly ',
+            suffix: '.',
+          })
+        )
+      );
+
+      expect(resolution).toEqual({
+        status: 'resolved',
+        segments: [
+          {
+            kind: 'text',
+            blockId: 'blk-merged',
+            start: 35,
+            end: 47,
+            quote: 'sets context',
+          },
+        ],
+      });
+    });
+
+    it('resolves when a sentence is appended to a short block', () => {
+      const stored = block('blk-stale', 'Alpha beta gamma delta epsilon.');
+      const appended = block(
+        'blk-grown',
+        'Alpha beta gamma delta epsilon. Zeta eta theta iota kappa.'
+      );
+      const resolution = resolveAnchor(
+        [appended],
+        textAnchor(
+          textSegment(stored, 'beta', {
+            prefix: 'Alpha ',
+            suffix: ' gamma delta epsilon.',
+          })
+        )
+      );
+
+      expect(resolution).toEqual({
+        status: 'resolved',
+        segments: [
+          {
+            kind: 'text',
+            blockId: 'blk-grown',
+            start: 6,
+            end: 10,
+            quote: 'beta',
+          },
+        ],
+      });
+    });
+
+    it('reports Outdated when two near-copies exist and neither is exact', () => {
+      const stored = block('blk-stale', 'The server listens on port four five six seven.', {
+        headingPath: ['Server'],
+      });
+      const nearFirst = block('blk-first', 'The server listens on port four five six eight.', {
+        headingPath: ['Server'],
+      });
+      const nearSecond = block('blk-second', 'The server listens on port four five six nine.', {
+        headingPath: ['Other'],
+      });
+      const resolution = resolveAnchor(
+        [nearFirst, nearSecond],
+        textAnchor(
+          textSegment(stored, 'listens on port', {
+            prefix: 'The server ',
+            suffix: ' four five six seven.',
+          })
+        )
+      );
+
+      expect(resolution).toEqual({
+        status: 'outdated',
+        snapshot: 'listens on port',
+      });
+    });
+
+    it('resolves an exact block even when a near-copy exists elsewhere', () => {
+      const stored = block('blk-stale', 'The server listens on port four five six seven.');
+      const exact = block('blk-exact', 'The server listens on port four five six seven.');
+      const near = block('blk-near', 'The server listens on port four five six eight.');
+      const resolution = resolveAnchor(
+        [exact, near],
+        textAnchor(
+          textSegment(stored, 'listens on port', {
+            prefix: 'The server ',
+            suffix: ' four five six seven.',
+          })
+        )
+      );
+
+      expect(resolution).toEqual({
+        status: 'resolved',
+        segments: [
+          {
+            kind: 'text',
+            blockId: 'blk-exact',
+            start: 11,
+            end: 26,
+            quote: 'listens on port',
+          },
+        ],
+      });
+    });
+
+    it('does not jump to a repeated passage when the quote left its edited block', () => {
+      const stored = block(
+        'blk-stale',
+        'The deployment guide explains every step in detail.'
+      );
+      const edited = block(
+        'blk-edited',
+        'The deployment guide describes the workflow in detail.'
+      );
+      const repeated = block(
+        'blk-repeated',
+        'Our final summary repeats every step of the process.'
+      );
+      const resolution = resolveAnchor(
+        [edited, repeated],
+        textAnchor(
+          textSegment(stored, 'every step', {
+            prefix: 'The deployment guide explains ',
+            suffix: ' in detail.',
+          })
+        )
+      );
+
+      expect(resolution).toEqual({ status: 'outdated', snapshot: 'every step' });
+    });
+
+    it('reports Outdated when the annotated sentence moved to another paragraph', () => {
+      const stored = block(
+        'blk-stale',
+        'We must document the release process before shipping it to customers.'
+      );
+      const original = block(
+        'blk-original',
+        'We must review everything before shipping it to customers.'
+      );
+      const moved = block(
+        'blk-moved',
+        'Additional notes: document the release process carefully.'
+      );
+      const resolution = resolveAnchor(
+        [original, moved],
+        textAnchor(
+          textSegment(stored, 'document the release process', {
+            prefix: 'We must ',
+            suffix: ' before shipping it to customers.',
+          })
+        )
+      );
+
+      expect(resolution).toEqual({
+        status: 'outdated',
+        snapshot: 'document the release process',
+      });
     });
   });
 });
