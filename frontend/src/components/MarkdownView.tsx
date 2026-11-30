@@ -3,6 +3,7 @@ import { Portal } from 'solid-js/web';
 import { highlightCode, getHighlighter } from '../services/shikiService';
 import { renderDiagram, type DiagramType } from '../services/diagramService';
 import DiagramZoomModal from './DiagramZoomModal';
+import ExpandedTableDialog from './ExpandedTableDialog';
 import type { ZoomDiagramSource } from '../services/diagramZoomService';
 import type { Annotation, AnnotationAnchor, Heading } from '../types';
 import { parseFrontmatter, hasFrontmatter } from '../utils/frontmatter';
@@ -21,6 +22,7 @@ import { anchorFromSelection } from '../utils/selectionAnchor';
 import { anchorExcerpt } from '../utils/anchorScoring';
 import { resolveAnchor } from '../utils/anchorResolver';
 import { createMarkdownPipeline, sanitizeMarkdownHtml } from '../utils/sanitizedMarkdown';
+import { cloneExpandedTable } from '../utils/expandedTable';
 import { annotationStore } from '../stores/annotationStore';
 import AnnotationThread from './AnnotationThread';
 import FrontmatterPanel from './FrontmatterPanel';
@@ -48,8 +50,27 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
   const [isRendering, setIsRendering] = createSignal(false);
   const [zoomModalOpen, setZoomModalOpen] = createSignal(false);
   const [zoomSource, setZoomSource] = createSignal<ZoomDiagramSource | null>(null);
+  const [expandedTable, setExpandedTable] = createSignal<HTMLTableElement | null>(null);
+  let expandTableOrigin: HTMLButtonElement | undefined;
   let searchMatches: HTMLElement[] = [];
   let renderTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Opens a detached read-only copy so later body renders cannot stale it. */
+  const openExpandedTable = (source: HTMLTableElement, origin: HTMLButtonElement) => {
+    expandTableOrigin = origin;
+    setExpandedTable(cloneExpandedTable(source));
+  };
+
+  /** Ordinary dismissal returns focus to the action that opened the dialog. */
+  const closeExpandedTable = () => {
+    const origin = expandTableOrigin;
+    expandTableOrigin = undefined;
+    setExpandedTable(null);
+    queueMicrotask(() => {
+      // A document change may have removed the originating action already.
+      if (origin?.isConnected) origin.focus();
+    });
+  };
 
   interface ComposerPanel {
     mode: 'composer';
@@ -1001,6 +1022,12 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
       expandButton.innerHTML =
         '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>';
 
+      expandButton.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openExpandedTable(table, expandButton);
+      });
+
       actionRow.appendChild(expandButton);
       wrapper.insertBefore(actionRow, table);
     }
@@ -1304,6 +1331,11 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
               {renderChooser(current())}
             </div>
           </Portal>
+        )}
+      </Show>
+      <Show when={expandedTable()}>
+        {(table) => (
+          <ExpandedTableDialog table={table()} onClose={closeExpandedTable} />
         )}
       </Show>
       <DiagramZoomModal
