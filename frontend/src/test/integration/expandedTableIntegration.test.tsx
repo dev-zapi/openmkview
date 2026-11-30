@@ -147,4 +147,61 @@ describe('Expanded Table in Markdown Preview', () => {
     );
     expect(actionNames).toEqual(['Close']);
   });
+
+  it('dismisses through Escape, backdrop, and the close action, restoring focus', async () => {
+    const { container } = render(() => <MarkdownView content={TABLE} theme="light" />);
+    await waitFor(() =>
+      expect(container.querySelector('button[aria-label="Expand table"]')).toBeTruthy()
+    );
+    const origin = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Expand table"]'
+    )!;
+
+    const open = () => fireEvent.click(origin);
+
+    open();
+    await waitFor(() => expect(expandedTableDialog()).toBeTruthy());
+    const dialog = expandedTableDialog()!;
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
+    expect(dialog.className).toContain('animate-scale-in');
+
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(expandedTableDialog()).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(origin));
+
+    open();
+    await waitFor(() => expect(expandedTableDialog()).toBeTruthy());
+    fireEvent.click(document.querySelector('[data-dialog-overlay]')!);
+    await waitFor(() => expect(expandedTableDialog()).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(origin));
+
+    open();
+    await waitFor(() => expect(expandedTableDialog()).toBeTruthy());
+    fireEvent.click(expandedTableDialog()!.querySelector('button[aria-label="Close"]')!);
+    await waitFor(() => expect(expandedTableDialog()).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(origin));
+  });
+
+  it('keeps keyboard focus inside the dialog', async () => {
+    const { container } = render(() => <MarkdownView content={MULTI_TABLE} theme="light" />);
+    await waitFor(() =>
+      expect(container.querySelectorAll('button[aria-label="Expand table"]')).toHaveLength(2)
+    );
+
+    fireEvent.click(container.querySelectorAll('button[aria-label="Expand table"]')[1]);
+    await waitFor(() => expect(expandedTableDialog()).toBeTruthy());
+    const dialog = expandedTableDialog()!;
+    const close = dialog.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
+    const link = dialog.querySelector<HTMLAnchorElement>('a[href]')!;
+
+    await waitFor(() => expect(document.activeElement).toBe(close));
+
+    fireEvent.keyDown(dialog, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(link);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    fireEvent.keyDown(dialog, { key: 'Tab' });
+    expect(document.activeElement).toBe(close);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
 });
