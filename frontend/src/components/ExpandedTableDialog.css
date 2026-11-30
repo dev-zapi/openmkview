@@ -82,6 +82,15 @@
   z-index: 1;
 }
 
+/* Raw author HTML may express its header cells as the first row without a
+   semantic thead. Treat those th cells as sticky too. GFM tables keep their
+   thead and are excluded, so this only adds behavior for raw tables. */
+.expanded-table-content .expanded-table-markdown table:not(:has(thead)) tr:first-child > th {
+  position: sticky !important;
+  top: 0 !important;
+  z-index: 1;
+}
+
 @media (max-width: 768px) {
   .expanded-table-dialog.expanded-table-dialog {
     max-width: calc(100vw - 24px);

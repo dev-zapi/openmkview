@@ -42,6 +42,7 @@ interface MarkdownViewProps {
 
 const TOUCH_LONG_PRESS_MS = 500;
 const TOUCH_LONG_PRESS_MOVE_TOLERANCE = 10;
+const EXPAND_TABLE_BUTTON_SELECTOR = 'button[aria-label="Expand table"]';
 
 const MarkdownView: Component<MarkdownViewProps> = (props) => {
   let containerRef: HTMLDivElement | undefined;
@@ -52,23 +53,56 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
   const [zoomSource, setZoomSource] = createSignal<ZoomDiagramSource | null>(null);
   const [expandedTable, setExpandedTable] = createSignal<HTMLTableElement | null>(null);
   let expandTableOrigin: HTMLButtonElement | undefined;
+  let expandTableOriginOrdinal = -1;
+  let expandTableDocumentIdentity: string | undefined;
   let searchMatches: HTMLElement[] = [];
   let renderTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** File/document identity; visual-only props are intentionally excluded. */
+  const documentIdentity = () =>
+    [props.projectId ?? '', props.currentFilePath ?? '', props.content].join('\u0000');
+
+  /** Stable position of an Expand action among the body's table actions. */
+  const expandButtonOrdinal = (button: HTMLButtonElement): number => {
+    if (!contentRef) return -1;
+    return Array.from(
+      contentRef.querySelectorAll<HTMLButtonElement>(EXPAND_TABLE_BUTTON_SELECTOR),
+    ).indexOf(button);
+  };
 
   /** Opens a detached read-only copy so later body renders cannot stale it. */
   const openExpandedTable = (source: HTMLTableElement, origin: HTMLButtonElement) => {
     expandTableOrigin = origin;
+    expandTableOriginOrdinal = expandButtonOrdinal(origin);
+    expandTableDocumentIdentity = documentIdentity();
     setExpandedTable(cloneExpandedTable(source));
   };
 
-  /** Ordinary dismissal returns focus to the action that opened the dialog. */
-  const closeExpandedTable = () => {
+  /**
+   * Ordinary dismissal restores focus. A visual-only rerender replaces the
+   * originating button with a new node, so fall back to the action at the same
+   * table/action ordinal. A document change owns focus instead.
+   */
+  const closeExpandedTableRestoringFocus = () => {
     const origin = expandTableOrigin;
+    const originOrdinal = expandTableOriginOrdinal;
+    const originDocumentIdentity = expandTableDocumentIdentity;
     expandTableOrigin = undefined;
+    expandTableOriginOrdinal = -1;
+    expandTableDocumentIdentity = undefined;
     setExpandedTable(null);
+
     queueMicrotask(() => {
-      // A document change may have removed the originating action already.
-      if (origin?.isConnected) origin.focus();
+      // Stale content must not redirect focus to a detached or replacement node.
+      if (documentIdentity() !== originDocumentIdentity) return;
+      if (origin?.isConnected) {
+        origin.focus();
+        return;
+      }
+      if (!contentRef || originOrdinal < 0) return;
+      contentRef.querySelectorAll<HTMLButtonElement>(EXPAND_TABLE_BUTTON_SELECTOR)[
+        originOrdinal
+      ]?.focus();
     });
   };
 
@@ -76,19 +110,21 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
    * Navigation and stale-content dismissal must not return focus: the origin
    * may be gone, and focus belongs to the destination or the remaining UI.
    */
-  const dismissExpandedTable = () => {
+  const closeExpandedTableWithoutFocus = () => {
     expandTableOrigin = undefined;
+    expandTableOriginOrdinal = -1;
+    expandTableDocumentIdentity = undefined;
     setExpandedTable(null);
   };
 
   const openFileFromExpandedTable = (path: string) => {
-    dismissExpandedTable();
+    closeExpandedTableWithoutFocus();
     props.onFileOpen?.(path);
   };
 
   /** Closes the dialog, then reveals the in-document target in the Markdown body. */
   const navigateFromExpandedTable = (hash: string) => {
-    dismissExpandedTable();
+    closeExpandedTableWithoutFocus();
     if (!contentRef) return;
 
     let id = hash;
@@ -111,18 +147,7 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
     );
     if (!target) return;
 
-    const scroller = findScrollableAncestor(target);
-    if (scroller && typeof scroller.scrollTo === 'function') {
-      const rect = target.getBoundingClientRect();
-      const containerRect = scroller.getBoundingClientRect();
-      const offsetTop = Math.max(0, rect.top - containerRect.top + scroller.scrollTop - 60);
-      scroller.scrollTo({ top: offsetTop, behavior: 'smooth' });
-    } else if (typeof target.scrollIntoView === 'function') {
-      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-
-    target.setAttribute('tabindex', '-1');
-    target.focus({ preventScroll: true });
+    revealTarget(target);
   };
 
   // A different file or document body must never leave a stale copy open.
@@ -130,16 +155,14 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
   // identity, so the open dialog keeps tracking the live styling context.
   let lastDocumentIdentity: string | undefined;
   createEffect(() => {
-    const identity = [props.projectId ?? '', props.currentFilePath ?? '', props.content].join(
-      '\u0000',
-    );
+    const identity = documentIdentity();
     if (lastDocumentIdentity === undefined) {
       lastDocumentIdentity = identity;
       return;
     }
     if (identity === lastDocumentIdentity) return;
     lastDocumentIdentity = identity;
-    if (untrack(expandedTable)) dismissExpandedTable();
+    if (untrack(expandedTable)) closeExpandedTableWithoutFocus();
   });
 
   interface ComposerPanel {
@@ -310,6 +333,25 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
       current = current.parentElement;
     }
     return null;
+  };
+
+  /**
+   * Scrolls the nearest scrollable ancestor so `target` is in view, then makes
+   * it the focus target. Shared by in-document navigation paths.
+   */
+  const revealTarget = (target: HTMLElement, scrollTarget: HTMLElement = target) => {
+    const scroller = findScrollableAncestor(scrollTarget);
+    if (scroller && typeof scroller.scrollTo === 'function') {
+      const rect = target.getBoundingClientRect();
+      const containerRect = scroller.getBoundingClientRect();
+      const offsetTop = Math.max(0, rect.top - containerRect.top + scroller.scrollTop - 60);
+      scroller.scrollTo({ top: offsetTop, behavior: 'smooth' });
+    } else if (typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    target.setAttribute('tabindex', '-1');
+    target.focus({ preventScroll: true });
   };
 
   const onContentClick = (event: MouseEvent) => {
@@ -733,22 +775,8 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
       }
 
       const scrollTarget = block ?? (target.closest('.annotation-block') as HTMLElement | null);
-      const scroller = findScrollableAncestor(scrollTarget ?? target);
-      if (scroller) {
-        const rect = target.getBoundingClientRect();
-        const containerRect = scroller.getBoundingClientRect();
-        const offsetTop = Math.max(
-          0,
-          rect.top - containerRect.top + scroller.scrollTop - 60,
-        );
-        scroller.scrollTo({ top: offsetTop, behavior: 'smooth' });
-      } else {
-        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
-
       target.classList.add('annotation-jump-target');
-      target.setAttribute('tabindex', '-1');
-      target.focus({ preventScroll: true });
+      revealTarget(target, scrollTarget ?? target);
       setTimeout(() => target.classList.remove('annotation-jump-target'), 1600);
 
       // Consume the request so a remount cannot replay it.
@@ -1415,7 +1443,7 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
           <ExpandedTableDialog
             table={table()}
             theme={props.theme}
-            onClose={closeExpandedTable}
+            onClose={closeExpandedTableRestoringFocus}
             onFileOpen={openFileFromExpandedTable}
             onAnchorNavigate={navigateFromExpandedTable}
           />

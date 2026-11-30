@@ -11,19 +11,36 @@ global.fetch = vi.fn();
 
 const TABLE = ['# Report', '', '| Name | Status |', '| --- | --- |', '| Alpha | Ready |', '| Beta | Done |', ''].join('\n');
 
-const RAW_BARE_TABLE = [
-  '<table>',
-  '<thead><tr><th>Name</th><th>Status</th></tr></thead>',
-  '<tbody><tr><td>Alpha</td><td>Ready</td></tr></tbody>',
-  '</table>',
-].join('\n');
+interface RawTableOptions {
+  attributes?: string;
+  header?: string;
+  body?: string;
+}
 
-const RAW_ATTR_TABLE = [
-  '<table class="data" border="1">',
-  '<thead><tr><th>Name</th><th>Status</th></tr></thead>',
-  '<tbody><tr><td>Alpha</td><td>Ready</td></tr></tbody>',
-  '</table>',
-].join('\n');
+/**
+ * Raw HTML table markup for the normalization/read-only cases. `header` is
+ * omitted to model author HTML that relies on a first-row `<th>` without a
+ * semantic `<thead>`.
+ */
+function rawHtmlTable({
+  attributes = '',
+  header = '<thead><tr><th>Name</th><th>Status</th></tr></thead>',
+  body = '<tbody><tr><td>Alpha</td><td>Ready</td></tr></tbody>',
+}: RawTableOptions = {}): string {
+  return [`<table${attributes}>`, ...(header ? [header] : []), body, '</table>'].join('\n');
+}
+
+const RAW_BARE_TABLE = rawHtmlTable();
+
+const RAW_ATTR_TABLE = rawHtmlTable({ attributes: ' class="data" border="1"' });
+
+const RAW_NO_THEAD_TABLE = rawHtmlTable({
+  header: '',
+  body: [
+    '<tr><th>Name</th><th>Status</th></tr>',
+    '<tr><td>Alpha</td><td>Ready</td></tr>',
+  ].join('\n'),
+});
 
 /** Annotation identity as it existed before wrapper/action normalization. */
 function rawTableModel(heading: string, rawTable: string) {
@@ -48,6 +65,18 @@ const MULTI_TABLE = [
   '| Second | Detail |',
   '| --- | --- |',
   '| Beta | **bold** and [link](https://example.com) ![logo](/logo.png) |',
+  '',
+].join('\n');
+
+/**
+ * Theme changes only replace the rendered body when the highlighted HTML
+ * differs, so a code fence makes the visual-only rerender observable.
+ */
+const MULTI_TABLE_WITH_CODE = [
+  MULTI_TABLE,
+  '```js',
+  'const answer = 42;',
+  '```',
   '',
 ].join('\n');
 
@@ -160,12 +189,10 @@ describe('Expanded Table in Markdown Preview', () => {
   });
 
   it('offers the same action and dialog for bare and attributed raw HTML tables', async () => {
-    const attributedBeta = [
-      '<table class="data" id="raw-beta" border="1">',
-      '<thead><tr><th>Name</th><th>Status</th></tr></thead>',
-      '<tbody><tr><td>Beta</td><td>Done</td></tr></tbody>',
-      '</table>',
-    ].join('\n');
+    const attributedBeta = rawHtmlTable({
+      attributes: ' class="data" id="raw-beta" border="1"',
+      body: '<tbody><tr><td>Beta</td><td>Done</td></tr></tbody>',
+    });
     const content = ['# Raw Tables', '', RAW_BARE_TABLE, '', attributedBeta, ''].join('\n');
 
     const { container } = render(() => <MarkdownView content={content} theme="light" />);
@@ -272,17 +299,17 @@ describe('Expanded Table in Markdown Preview', () => {
   });
 
   it('keeps sanitized raw table attributes while excluding action chrome from content', async () => {
-    const raw = [
-      '# Raw',
-      '',
-      '<table class="data" id="raw-table" border="1" onclick="alert(1)">',
-      '<thead><tr><th>Name</th><th>Status</th></tr></thead>',
-      '<tbody><tr><td>Alpha</td><td><script>alert(2)</script>Ready</td></tr></tbody>',
-      '</table>',
-      '',
-    ].join('\n');
+    const raw = rawHtmlTable({
+      attributes: ' class="data" id="raw-table" border="1" onclick="alert(1)"',
+      body: [
+        '<thead><tr><th>Name</th><th>Status</th></tr></thead>',
+        '<tbody><tr><td>Alpha</td><td><script>alert(2)</script>Ready</td></tr></tbody>',
+      ].join('\n'),
+    });
 
-    const { container } = render(() => <MarkdownView content={raw} theme="light" />);
+    const content = ['# Raw', '', raw, ''].join('\n');
+
+    const { container } = render(() => <MarkdownView content={content} theme="light" />);
     await waitFor(() => expect(container.querySelector('.table-wrapper table')).toBeTruthy());
 
     const table = container.querySelector<HTMLTableElement>('.table-wrapper table')!;
@@ -307,6 +334,88 @@ describe('Expanded Table in Markdown Preview', () => {
     expect(dialog.querySelector('table')?.getAttribute('class')).toContain('data');
     expect(dialog.querySelector('script')).toBeNull();
     expect(dialog.textContent).toContain('Ready');
+  });
+
+  it('expands a raw HTML table whose headers have no thead and keeps them semantic', async () => {
+    const content = ['# Raw', '', RAW_NO_THEAD_TABLE, ''].join('\n');
+    const { container } = render(() => <MarkdownView content={content} theme="light" />);
+
+    await waitFor(() =>
+      expect(container.querySelector('button[aria-label="Expand table"]')).toBeTruthy()
+    );
+
+    // No-thead author HTML still becomes a normal table wrapper and its
+    // Annotation identity matches the pre-normalization block model.
+    const before = rawTableModel('Raw', RAW_NO_THEAD_TABLE);
+    const wrapper = container.querySelector<HTMLElement>('.table-wrapper')!;
+    expect(wrapper.getAttribute('data-block-id')).toBe(before.id);
+    expect(before.type).toBe('table');
+    expect(wrapper.querySelector('table thead')).toBeNull();
+    expect(wrapper.querySelector('table tr:first-child th')?.textContent).toBe('Name');
+
+    fireEvent.click(container.querySelector('button[aria-label="Expand table"]')!);
+    await waitFor(() => expect(expandedTableDialog()).toBeTruthy());
+    const dialog = expandedTableDialog()!;
+    expect(dialog.querySelector('table thead')).toBeNull();
+    expect(dialog.querySelector('table tr:first-child th')?.textContent).toBe('Name');
+    expect(dialog.textContent).toContain('Alpha');
+  });
+
+  it('preserves sanitized author content while making form controls read-only', async () => {
+    const raw = rawHtmlTable({
+      body: [
+        '<tr><th>Name</th><th>Controls</th></tr>',
+        '<tr><td>Alice</td><td>',
+        '<button type="button">Author button</button>',
+        '<input type="text" value="author value">',
+        '<textarea>author notes</textarea>',
+        '<select><option selected>Choice one</option></select>',
+        '<div contenteditable="true">editable text</div>',
+        '</td></tr>',
+      ].join(''),
+    });
+    const content = ['# Raw controls', '', raw, ''].join('\n');
+
+    const { container } = render(() => <MarkdownView content={content} theme="light" />);
+    await waitFor(() =>
+      expect(container.querySelector('button[aria-label="Expand table"]')).toBeTruthy()
+    );
+
+    fireEvent.click(container.querySelector('button[aria-label="Expand table"]')!);
+    await waitFor(() => expect(expandedTableDialog()).toBeTruthy());
+    const dialog = expandedTableDialog()!;
+
+    // Meaningful author content survives instead of every button being
+    // discarded, but nothing inside stays interactive.
+    const authorButton = Array.from(dialog.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('Author button')
+    );
+    expect(authorButton).toBeTruthy();
+    expect(authorButton!.disabled).toBe(true);
+
+    const input = dialog.querySelector<HTMLInputElement>('input')!;
+    expect(input).toBeTruthy();
+    expect(input.value).toBe('author value');
+    expect(input.disabled).toBe(true);
+
+    const textarea = dialog.querySelector<HTMLTextAreaElement>('textarea')!;
+    expect(textarea).toBeTruthy();
+    expect(textarea.value).toBe('author notes');
+    expect(textarea.disabled).toBe(true);
+
+    expect(dialog.querySelector<HTMLSelectElement>('select')?.disabled).toBe(true);
+    expect(dialog.querySelector('[contenteditable]')).toBeNull();
+
+    // Only the shared close action remains an enabled control; no editing or
+    // Annotation action leaks into the read-only dialog.
+    const enabled = Array.from(
+      dialog.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )
+    );
+    expect(
+      enabled.map((element) => element.getAttribute('aria-label') || element.textContent?.trim())
+    ).toEqual(['Close']);
   });
 
   it('leaves the Frontmatter panel table without the action beside a raw body table', async () => {
@@ -663,45 +772,86 @@ describe('Expanded Table navigation and stale content', () => {
     expect(document.activeElement).not.toBe(origin);
   });
 
-  it('stays open across visual-only theme changes and closes without touching a detached origin', async () => {
-    const codeAndTable = [
-      '# Report',
-      '',
-      '```js',
-      'const answer = 42;',
-      '```',
-      '',
-      '| Name | Status |',
-      '| --- | --- |',
-      '| Alpha | Ready |',
-      '',
-    ].join('\n');
+  it('restores focus to the equivalent action after a visual-only rerender', async () => {
     const [theme, setTheme] = createSignal<'light' | 'dark'>('light');
     const { container } = render(() => (
-      <MarkdownView content={codeAndTable} theme={theme()} />
+      <MarkdownView content={MULTI_TABLE_WITH_CODE} theme={theme()} />
     ));
 
-    await openFirstExpandedTable(container);
-    const origin = container.querySelector<HTMLButtonElement>(
+    await waitFor(() =>
+      expect(container.querySelectorAll('button[aria-label="Expand table"]')).toHaveLength(2)
+    );
+    const originButtons = container.querySelectorAll<HTMLButtonElement>(
       'button[aria-label="Expand table"]'
-    )!;
-    const originFocus = vi.spyOn(origin, 'focus');
+    );
+    const origin = originButtons[1];
+
+    fireEvent.click(origin);
+    await waitFor(() => expect(expandedTableDialog()).toBeTruthy());
 
     setTheme('dark');
 
     // A theme rerender replaces the body table and its action, but the open
     // dialog keeps its detached copy.
-    await waitFor(() =>
-      expect(container.querySelector('button[aria-label="Expand table"]')).not.toBe(origin)
-    );
+    await waitFor(() => {
+      const current = container.querySelectorAll<HTMLButtonElement>(
+        'button[aria-label="Expand table"]'
+      );
+      expect(current).toHaveLength(2);
+      expect(current[1]).not.toBe(origin);
+    });
     expect(origin.isConnected).toBe(false);
     expect(expandedTableDialog()).toBeTruthy();
-    expect(expandedTableDialog()!.textContent).toContain('Alpha');
+    expect(expandedTableDialog()!.textContent).toContain('Beta');
+
+    const currentButtons = container.querySelectorAll<HTMLButtonElement>(
+      'button[aria-label="Expand table"]'
+    );
+    const currentEquivalent = currentButtons[1];
 
     fireEvent.keyDown(expandedTableDialog()!, { key: 'Escape' });
 
     await waitFor(() => expect(expandedTableDialog()).toBeNull());
-    expect(originFocus).not.toHaveBeenCalled();
+    // Focus lands on the same table's action, not a detached node or the
+    // neighboring table's action.
+    await waitFor(() => expect(document.activeElement).toBe(currentEquivalent));
+    expect(document.activeElement).not.toBe(currentButtons[0]);
+  });
+
+  it('does not restore focus to a replacement action when stale content closes', async () => {
+    const [content, setContent] = createSignal(MULTI_TABLE_WITH_CODE);
+    const [theme, setTheme] = createSignal<'light' | 'dark'>('light');
+    const { container } = render(() => (
+      <MarkdownView content={content()} theme={theme()} />
+    ));
+
+    await waitFor(() =>
+      expect(container.querySelectorAll('button[aria-label="Expand table"]')).toHaveLength(2)
+    );
+    fireEvent.click(
+      container.querySelectorAll<HTMLButtonElement>('button[aria-label="Expand table"]')[1]
+    );
+    await waitFor(() => expect(expandedTableDialog()).toBeTruthy());
+
+    // Visual-only rerender replaces the origin, then the document changes and
+    // closes the stale dialog. The replacement must not steal focus.
+    setTheme('dark');
+    await waitFor(() =>
+      expect(container.querySelectorAll('button[aria-label="Expand table"]')).toHaveLength(2)
+    );
+    const replacement = container.querySelectorAll<HTMLButtonElement>(
+      'button[aria-label="Expand table"]'
+    )[1];
+    const replacementFocus = vi.spyOn(replacement, 'focus');
+
+    setContent('# Replaced\n\nNo tables remain.');
+
+    await waitFor(() => expect(expandedTableDialog()).toBeNull());
+    await waitFor(() =>
+      expect(container.querySelector('button[aria-label="Expand table"]')).toBeNull()
+    );
+    expect(replacementFocus).not.toHaveBeenCalled();
+    expect(document.activeElement).not.toBe(replacement);
   });
 });
 

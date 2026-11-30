@@ -1,6 +1,10 @@
-import { collectTextNodes, isChromeText, ANNOTATION_HIGHLIGHT_ATTR } from './rangeHighlight';
+import {
+  collectTextNodes,
+  ANNOTATION_HIGHLIGHT_ATTR,
+  TABLE_ACTION_ROW_SELECTOR,
+} from './rangeHighlight';
 
-const SEARCH_MARK_ATTR = 'data-search-highlight';
+export const SEARCH_MARK_ATTR = 'data-search-highlight';
 const SEARCH_MATCH_CLASS = 'search-match';
 const SEARCH_MATCH_CURRENT_CLASS = 'search-match-current';
 
@@ -17,9 +21,10 @@ const shouldSkipTextNode = (node: Text): boolean => {
     return true;
   }
 
-  // Injected UI chrome (table actions, copy buttons, diagram toggles) is never
-  // document content, so it must not become a search match.
-  if (isChromeText(node)) {
+  // The new Expand table action row is injected UI chrome and never document
+  // content. Other chrome (code headers, copy buttons, diagram toggles) stays
+  // searchable so this feature does not change existing search behavior.
+  if (parent.closest(TABLE_ACTION_ROW_SELECTOR)) {
     return true;
   }
 
