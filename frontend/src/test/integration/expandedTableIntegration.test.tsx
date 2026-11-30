@@ -225,4 +225,52 @@ describe('Expanded Table in Markdown Preview', () => {
     expect(document.documentElement.getAttribute('data-table-wrap')).toBe('nowrap');
     expect(document.documentElement.getAttribute('data-table-density')).toBe('large');
   });
+
+  it('adds the action only to body tables, not the Frontmatter panel table', async () => {
+    const withFrontmatter = [
+      '---',
+      'title: Report',
+      'author: Ada',
+      '---',
+      '',
+      '# Report',
+      '',
+      '| Name | Status |',
+      '| --- | --- |',
+      '| Alpha | Ready |',
+      '',
+    ].join('\n');
+
+    const { container } = render(() => (
+      <MarkdownView content={withFrontmatter} theme="light" />
+    ));
+
+    await waitFor(() => expect(container.querySelector('.table-wrapper')).toBeTruthy());
+    expect(container.querySelector('.frontmatter-table')).toBeTruthy();
+    expect(container.querySelector('.frontmatter-table .table-expand-btn')).toBeNull();
+    expect(container.querySelectorAll('button[aria-label="Expand table"]')).toHaveLength(1);
+  });
+
+  it('builds the dialog from sanitized table content', async () => {
+    const unsafe = [
+      '# Unsafe',
+      '',
+      '| Image | Script |',
+      '| --- | --- |',
+      '| <img src="/x.png" onerror="alert(1)"> | <script>alert(2)</script> |',
+      '',
+    ].join('\n');
+
+    const { container } = render(() => <MarkdownView content={unsafe} theme="light" />);
+    await waitFor(() =>
+      expect(container.querySelector('button[aria-label="Expand table"]')).toBeTruthy()
+    );
+
+    fireEvent.click(container.querySelector('button[aria-label="Expand table"]')!);
+    await waitFor(() => expect(expandedTableDialog()).toBeTruthy());
+    const dialog = expandedTableDialog()!;
+
+    expect(dialog.querySelector('script')).toBeNull();
+    expect(dialog.querySelector('img')?.getAttribute('onerror')).toBeNull();
+  });
 });

@@ -1097,8 +1097,9 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
           // Setup internal link click handlers
           setupInternalLinkHandlers(containerRef);
 
-          // Normalize body tables and add the Expand table action.
-          setupTableExpandActions(containerRef);
+          // Normalize body tables and add the Expand table action. The
+          // Frontmatter panel is a sibling surface, not Markdown body content.
+          if (contentRef) setupTableExpandActions(contentRef);
 
           // Assign stable block identities and annotation markers.
           prepareAnnotationPass();
