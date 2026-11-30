@@ -97,8 +97,12 @@ A thread attached to rendered Markdown content — either to a selected text ran
 _Avoid_: comment, 评论, review note, margin note, footnote
 
 **Anchor**:
-The reference from an Annotation to document content: the selected text plus surrounding context excerpts, or a block's text plus heading path for whole-block annotations. A text Anchor re-locates by fuzzy matching when the document loads, but only within a block that is unchanged or still recognisably the same block; it is never followed into a different block. A whole-block Anchor resolves against a complete block that equals its stored text. Never a bare line number. See `docs/adr/0005-quote-anchors-for-annotations.md`.
+The reference from an Annotation to document content: the selected text plus surrounding context excerpts, or a block's text plus heading path for whole-block annotations. Re-located by fuzzy matching when the document loads; a text Anchor resolves only where the Block Witness holds, and is never followed into a different block. A whole-block Anchor resolves against a complete block that equals its stored text. Never a bare line number. See `docs/adr/0005-quote-anchors-for-annotations.md`.
 _Avoid_: position, offset, 行号引用, location reference
+
+**Block Witness**:
+The condition a text Anchor must satisfy to resolve once its block's text has changed: the block must still be recognisably the one the Anchor was taken from — mostly the same words, or the same block only grown or shrunk around the quote — and must not be one of several near-identical copies. An Anchor that fails it is Outdated. See `docs/adr/0005-quote-anchors-for-annotations.md`.
+_Avoid_: block match, block similarity, block check, 块匹配
 
 **Outdated**:
 The visible state of an Annotation whose Anchor no longer matches the document after edits — including a quote that survives only in a different block. Kept and displayed with a badge rather than silently dropped or mispositioned, and it stays so until it is Re-anchored or Resolved. The Preview decides it when the document renders; the omk CLI answers the same question for an agent, by approximation.
