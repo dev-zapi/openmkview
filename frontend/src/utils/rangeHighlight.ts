@@ -52,6 +52,17 @@ export function isChromeText(node: Text): boolean {
   return Boolean(node.parentElement?.closest(CHROME_SELECTOR));
 }
 
+/**
+ * Table parts that never hold content directly: the Markdown pipeline emits a
+ * newline after every cell and row, and those text nodes are children of the
+ * row or row group rather than of a cell.
+ */
+const TABLE_STRUCTURE_TAGS = new Set(['TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR']);
+
+function isTableStructureText(node: Text): boolean {
+  return TABLE_STRUCTURE_TAGS.has(node.parentElement?.tagName ?? '');
+}
+
 /** Text nodes belonging to rendered content, excluding injected UI chrome. */
 export function collectTextNodes(
   root: HTMLElement,
@@ -219,6 +230,12 @@ function wrapInterval(
  * Wraps the normalized-character range in annotation marks. A range spanning
  * inline nodes yields one mark per text node, all carrying the same
  * Annotation identity.
+ *
+ * The whitespace between table cells is skipped. It is a text child of the
+ * row, so wrapping it in an inline <mark> makes the browser synthesize an
+ * anonymous cell there: every cell after it moves into a new column and the
+ * whole table reflows. Offsets still count it, so a range that crosses a cell
+ * boundary simply yields one mark per cell instead.
  */
 export function highlightTextRange(
   root: HTMLElement,
@@ -234,7 +251,7 @@ export function highlightTextRange(
   const intervals = new Map<Text, { start: number; end: number }>();
   for (let position = clampedStart; position < clampedEnd; position += 1) {
     const entry = index.positions[position];
-    if (!entry) continue;
+    if (!entry || isTableStructureText(entry.node)) continue;
     const current = intervals.get(entry.node);
     if (current) current.end = entry.localEnd;
     else intervals.set(entry.node, { start: entry.localStart, end: entry.localEnd });

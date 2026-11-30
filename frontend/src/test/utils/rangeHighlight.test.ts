@@ -33,6 +33,25 @@ describe('rangeHighlight utils', () => {
     expect(root.textContent).toBe('Hello brave new world');
   });
 
+  it('leaves the structural whitespace between table cells unwrapped', () => {
+    // The Markdown renderer emits a newline after every cell. It belongs to
+    // the row, not to a cell: an inline <mark> there becomes an anonymous
+    // table cell and shifts every following cell into a new column.
+    const root = document.createElement('div');
+    root.innerHTML =
+      '<table>\n<thead>\n<tr>\n<th>Key</th>\n<th>Value</th>\n</tr>\n</thead>\n' +
+      '<tbody><tr>\n<td>alpha</td>\n<td>beta</td>\n</tr>\n<tr>\n<td>gamma</td>\n</tr>\n</tbody></table>';
+
+    const marks = highlightTextRange(root, 0, 26, { annotationId: 5 });
+
+    expect(buildBlockTextIndex(root).text).toBe('Key Value alpha beta gamma');
+    expect(marks.map((mark) => mark.textContent)).toEqual(['Key', 'Value', 'alpha', 'beta', 'gamma']);
+    expect(
+      Array.from(marks).every((mark) => mark.parentElement?.matches('th, td'))
+    ).toBe(true);
+    expect(root.querySelectorAll('table > mark, thead > mark, tbody > mark, tr > mark')).toHaveLength(0);
+  });
+
   it('maps normalized offsets through collapsed whitespace', () => {
     const root = paragraph('alpha \n\t  beta   gamma');
     const index = buildBlockTextIndex(root);

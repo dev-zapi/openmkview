@@ -1,4 +1,13 @@
-import { test, expect, loginIfNeeded, waitForDesktopApp, getHarnessProject } from './fixtures';
+import {
+  test,
+  expect,
+  loginIfNeeded,
+  waitForDesktopApp,
+  getHarnessProject,
+  createScratchFile as createScratchFileWith,
+  openScratchFile as openScratchFileWith,
+  removeScratchFile as deleteScratchFile,
+} from './fixtures';
 import type { Page } from '@playwright/test';
 
 // Text-selection annotations (#17). Runs against the real backend, serial
@@ -12,6 +21,16 @@ const SCRATCH_MARKDOWN = [
   'The quick brown fox jumps over the lazy dog.',
   '',
   'A second paragraph explains the next step in detail.',
+  '',
+].join('\n');
+
+const TABLE_MARKDOWN = [
+  '# Table Selection E2E',
+  '',
+  '| Change | Behaviour |',
+  '| --- | --- |',
+  '| first change | An explanation long enough to wrap once the column is squeezed. |',
+  '| second change | Another explanation that must keep its own width. |',
   '',
 ].join('\n');
 
@@ -243,5 +262,53 @@ test.describe('text-selection annotations', () => {
     await expect(viewer).toBeVisible();
     await expect(viewer).toContainText('Cross-block note');
     await expect(viewer.getByRole('button', { name: 'Delete' })).toBeVisible();
+  });
+
+  test('keeps the table layout when a selection spans cells', async ({ page }) => {
+    const table = await createScratchFileWith(page, TABLE_MARKDOWN, 'annotations-selection');
+    try {
+      await openScratchFileWith(page, table, 'Table Selection E2E');
+      // The selection capture needs the render pass to have assigned blocks.
+      await expect(page.locator('.table-wrapper[data-block-id]')).toHaveAttribute(
+        'data-block-id',
+        /.+/
+      );
+
+      /** x and width of everything placed in each row, cells included. */
+      const rowLayout = () =>
+        page.evaluate(() =>
+          Array.from(document.querySelectorAll('.table-wrapper table tr'), (row) =>
+            Array.from(row.children, (box) => {
+              const { x, width } = box.getBoundingClientRect();
+              return [Math.round(x), Math.round(width)];
+            })
+          )
+        );
+      const before = await rowLayout();
+
+      // Both cells of one row: the highlight must cross the cell boundary
+      // without inserting anything between the cells.
+      await selectTextRange(page, 'first change', 'squeezed.');
+      await saveSelectionAnnotation(page, 'Cross-cell note');
+
+      const highlights = page.locator('.table-wrapper mark[data-annotation-id]');
+      await expect(highlights).toHaveCount(2, { timeout: 10000 });
+      await expect(highlights.nth(0)).toHaveText('first change');
+      await expect(highlights.nth(1)).toHaveText(
+        'An explanation long enough to wrap once the column is squeezed.'
+      );
+      expect(
+        await highlights.evaluateAll((marks) => new Set(marks.map((m) => m.getAttribute('data-annotation-id'))).size)
+      ).toBe(1);
+
+      // A <mark> under a table, row group, or row is wrapped by the browser in
+      // an anonymous cell, which pushed the annotated cell into a new column.
+      await expect(
+        page.locator('.table-wrapper table :is(table, thead, tbody, tfoot, tr) > mark')
+      ).toHaveCount(0);
+      expect(await rowLayout()).toEqual(before);
+    } finally {
+      await deleteScratchFile(page, table);
+    }
   });
 });
