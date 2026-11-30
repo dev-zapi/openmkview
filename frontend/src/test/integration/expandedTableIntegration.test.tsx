@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createSignal } from 'solid-js';
 import { render, waitFor, fireEvent } from '@solidjs/testing-library';
 import MarkdownView from '../../components/MarkdownView';
@@ -47,6 +47,15 @@ const MULTI_TABLE = [
   '| Second | Detail |',
   '| --- | --- |',
   '| Beta | **bold** and [link](https://example.com) ![logo](/logo.png) |',
+  '',
+].join('\n');
+
+const WIDE_TABLE = [
+  '# Wide',
+  '',
+  '| Column one | Column two | Column three | Column four |',
+  '| --- | --- | --- | --- |',
+  '| This sentence is long enough that it must wrap once the table reaches its maximum width. | Another long sentence with enough words to wrap onto several lines. | A third long prose cell for good measure. | A fourth long prose cell so the table is genuinely wide. |',
   '',
 ].join('\n');
 
@@ -101,6 +110,11 @@ describe('Expanded Table in Markdown Preview', () => {
     (global.fetch as any).mockReset();
     const { annotationStore } = await import('../../stores/annotationStore');
     annotationStore.reset();
+  });
+
+  afterEach(() => {
+    document.documentElement.removeAttribute('data-table-wrap');
+    document.documentElement.removeAttribute('data-table-density');
   });
 
   it('offers a focusable icon-only Expand table action outside the table', async () => {
@@ -482,6 +496,37 @@ describe('Expanded Table in Markdown Preview', () => {
 
     expect(dialog.querySelector('script')).toBeNull();
     expect(dialog.querySelector('img')?.getAttribute('onerror')).toBeNull();
+  });
+
+  it('pins Expanded Table wrapping independently of both Table Wrapping preferences', async () => {
+    const tableMarkup: string[] = [];
+
+    for (const preference of ['wrap', 'nowrap'] as const) {
+      document.documentElement.setAttribute('data-table-wrap', preference);
+
+      const { container, unmount } = render(() => (
+        <MarkdownView content={WIDE_TABLE} theme="light" />
+      ));
+      await waitFor(() =>
+        expect(container.querySelector('button[aria-label="Expand table"]')).toBeTruthy()
+      );
+
+      fireEvent.click(container.querySelector('button[aria-label="Expand table"]')!);
+      await waitFor(() => expect(expandedTableDialog()).toBeTruthy());
+      const dialog = expandedTableDialog()!;
+      const surface = dialog.querySelector<HTMLElement>('.expanded-table-content')!;
+
+      // The expanded surface normalizes the shared wrapping variable, so the
+      // body's Table Wrapping preference cannot leak into the temporary copy.
+      expect(surface.style.getPropertyValue('--md-table-white-space')).toBe('normal');
+      tableMarkup.push(dialog.querySelector('table')!.outerHTML);
+
+      unmount();
+      await waitFor(() => expect(expandedTableDialog()).toBeNull());
+    }
+
+    // The same copy is produced under either preference.
+    expect(tableMarkup[0]).toBe(tableMarkup[1]);
   });
 });
 
