@@ -138,6 +138,69 @@ describe('annotationBlocks', () => {
     expect(rawFirst.model.id).not.toBe(rawSecond.model.id);
   });
 
+  it('highlights a quote that spans table cells inside those cells', () => {
+    // Rendered shape as the Markdown pipeline emits it: newlines between the
+    // cells are text children of the row, not of any cell.
+    const root = createRoot(
+      '<div class="table-wrapper"><table>\n<thead>\n<tr>\n<th>Key</th>\n<th>Value</th>\n</tr>\n</thead>\n' +
+        '<tbody><tr>\n<td>alpha</td>\n<td>beta</td>\n</tr>\n<tr>\n<td>gamma</td>\n<td>delta</td>\n</tr>\n</tbody></table></div>'
+    );
+    const blocks = assignBlockAnchors(root);
+    const blockModel = blocks[0].model;
+    expect(blockModel.text).toBe('Key Value alpha beta gamma delta');
+    const crossCell = annotationFor(31, {
+      version: 1,
+      segments: [
+        {
+          kind: 'text',
+          blockHash: blockModel.id,
+          blockText: blockModel.text,
+          blockType: 'table',
+          headingPath: [],
+          quote: 'alpha beta',
+          prefix: 'Key Value ',
+          suffix: ' gamma delta',
+        },
+      ],
+    });
+    const crossRow = annotationFor(32, {
+      version: 1,
+      segments: [
+        {
+          kind: 'text',
+          blockHash: blockModel.id,
+          blockText: blockModel.text,
+          blockType: 'table',
+          headingPath: [],
+          quote: 'beta gamma',
+          prefix: 'Key Value alpha ',
+          suffix: ' delta',
+        },
+      ],
+    });
+
+    const applied = applyAnnotationHighlights(root, [crossCell, crossRow], blocks);
+
+    expect(applied.attachments.get(blockModel.id)?.map((annotation) => annotation.id)).toEqual([31, 32]);
+    const texts = (id: number) =>
+      Array.from(root.querySelectorAll(`mark[data-annotation-id="${id}"]`)).map(
+        (mark) => mark.textContent
+      );
+    expect(texts(31)).toEqual(['alpha', 'beta']);
+    expect(texts(32)).toEqual(['beta', 'gamma']);
+
+    // A <mark> under a table, row group, or row is wrapped by the browser in
+    // an anonymous cell, which re-flows the whole table.
+    expect(root.querySelectorAll('table > mark, thead > mark, tbody > mark, tr > mark')).toHaveLength(0);
+    // Overlapping ranges nest (annotation 32 shares "beta" with 31); either
+    // way every mark stays inside a cell.
+    expect(
+      Array.from(root.querySelectorAll('mark[data-annotation-highlight]')).map(
+        (mark) => Boolean(mark.closest('td, th'))
+      )
+    ).toEqual([true, true, true, true]);
+  });
+
   it('builds a versioned whole-block anchor payload', () => {
     const [block] = assignBlockAnchors(
       createRoot('<h1>Intro</h1><p>alpha</p>')
