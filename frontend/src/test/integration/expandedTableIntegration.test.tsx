@@ -204,4 +204,25 @@ describe('Expanded Table in Markdown Preview', () => {
     expect(document.activeElement).toBe(close);
     expect(dialog.contains(document.activeElement)).toBe(true);
   });
+
+  it('leaves the body table and table preferences untouched', async () => {
+    document.documentElement.setAttribute('data-table-wrap', 'nowrap');
+    document.documentElement.setAttribute('data-table-density', 'large');
+
+    const { container } = render(() => <MarkdownView content={TABLE} theme="light" />);
+    await waitFor(() => expect(container.querySelector('.table-wrapper')).toBeTruthy());
+
+    const sourceTable = container.querySelector<HTMLTableElement>('.table-wrapper table')!;
+    const tableBefore = sourceTable.outerHTML;
+    const wrapperBefore = container.querySelector('.table-wrapper')!.outerHTML;
+
+    fireEvent.click(container.querySelector('button[aria-label="Expand table"]')!);
+    await waitFor(() => expect(expandedTableDialog()).toBeTruthy());
+
+    expect(container.querySelector('.table-wrapper table')!.outerHTML).toBe(tableBefore);
+    expect(container.querySelector('.table-wrapper')!.outerHTML).toBe(wrapperBefore);
+    expect(expandedTableDialog()!.querySelector('table')).not.toBe(sourceTable);
+    expect(document.documentElement.getAttribute('data-table-wrap')).toBe('nowrap');
+    expect(document.documentElement.getAttribute('data-table-density')).toBe('large');
+  });
 });
