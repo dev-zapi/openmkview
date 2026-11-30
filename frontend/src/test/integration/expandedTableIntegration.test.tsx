@@ -30,6 +30,12 @@ function jsonResponse(value: unknown): Response {
   return { ok: true, json: async () => value } as unknown as Response;
 }
 
+function storageSnapshot(): Array<[string, string | null]> {
+  return Object.keys(localStorage)
+    .sort()
+    .map((key) => [key, localStorage.getItem(key)]);
+}
+
 function tableTextAnnotation(id: number, quote: string): Annotation {
   return {
     id,
@@ -215,6 +221,7 @@ describe('Expanded Table in Markdown Preview', () => {
     const sourceTable = container.querySelector<HTMLTableElement>('.table-wrapper table')!;
     const tableBefore = sourceTable.outerHTML;
     const wrapperBefore = container.querySelector('.table-wrapper')!.outerHTML;
+    const storageBefore = storageSnapshot();
 
     fireEvent.click(container.querySelector('button[aria-label="Expand table"]')!);
     await waitFor(() => expect(expandedTableDialog()).toBeTruthy());
@@ -224,6 +231,7 @@ describe('Expanded Table in Markdown Preview', () => {
     expect(expandedTableDialog()!.querySelector('table')).not.toBe(sourceTable);
     expect(document.documentElement.getAttribute('data-table-wrap')).toBe('nowrap');
     expect(document.documentElement.getAttribute('data-table-density')).toBe('large');
+    expect(storageSnapshot()).toEqual(storageBefore);
   });
 
   it('adds the action only to body tables, not the Frontmatter panel table', async () => {
