@@ -13,7 +13,7 @@ import { normalizeBlockText } from './blockModel';
  *
  * ADR-0005 scoring lives here so both views agree wherever both can decide.
  * Constants, field parsing, quote occurrence search, context/block scoring,
- * and the best-occurrence tie-break are all pure.
+ * the best-occurrence tie-break, and the block witness are all pure.
  */
 
 export const CONTEXT_WEIGHT = 12;
@@ -26,6 +26,45 @@ export const HEADING_PREFIX_WEIGHT = 60;
  * One point cannot outrank any real context/heading signal.
  */
 export const EXACT_MATCH_BONUS = 1;
+
+/**
+ * Block-witness thresholds (ADR-0005, #50). The chosen occurrence is only
+ * accepted when its block is still recognisably the stored block: most of the
+ * stored and current tokens survive each other, or the block merely grew or
+ * shrank around the quote. Near-copies make an otherwise-accepted anchor
+ * ambiguous, so two of them are Outdated rather than guessed.
+ */
+export const BLOCK_OVERLAP_FLOOR = 0.6;
+export const NEAR_COPY_OVERLAP = 0.8;
+export const GROWN_CONTAINMENT = 0.95;
+export const GROWN_CONTEXT_CHARS = 24;
+
+/**
+ * One CJK/Korean character, or a run of letters/digits. Each CJK character is
+ * its own token so a CJK paragraph counts overlap per character, matching how
+ * Latin text counts per word.
+ */
+const TOKEN_PATTERN = /[㐀-䶿一-鿿豈-﫿぀-ヿ가-힯]|[\p{L}\p{N}]+/gu;
+
+function tokenCounts(text: string): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const match of text.matchAll(TOKEN_PATTERN)) {
+    const key = match[0].toLowerCase();
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/** Share of `part`'s tokens that `whole` contains (multiset). */
+function tokenShare(part: Map<string, number>, whole: Map<string, number>): number {
+  let total = 0;
+  let kept = 0;
+  for (const [key, count] of part) {
+    total += count;
+    kept += Math.min(count, whole.get(key) ?? 0);
+  }
+  return total === 0 ? 0 : kept / total;
+}
 
 export interface OutdatedResult {
   status: 'outdated';
@@ -280,6 +319,77 @@ export function occurrenceScore(
     ) +
     exactMatchScore(text, match.start, match.end, quote)
   );
+}
+
+/** The stored block text of a text segment, normalized like every block text. */
+export function storedBlockText(segment: AnchorSegment): string {
+  return normalizeBlockText(segmentStringField(segment, 'blockText'));
+}
+
+/** Token overlap of two block texts, counted in both directions. */
+export function blockOverlap(left: string, right: string): number {
+  const leftCounts = tokenCounts(left);
+  const rightCounts = tokenCounts(right);
+  return Math.min(tokenShare(leftCounts, rightCounts), tokenShare(rightCounts, leftCounts));
+}
+
+/**
+ * The selected occurrence is accepted only when its block is still the stored
+ * block (ADR-0005). An unchanged block is always supported; otherwise the block
+ * must still be recognisably the same — most tokens shared, or merely grown or
+ * shrunk around the quote with enough context — before near-copies are allowed
+ * to make it ambiguous. Scoring picks the occurrence; this decides if the
+ * document still holds the block it was anchored to.
+ */
+export function occurrenceIsSupported(
+  blocks: readonly ScorableBlock[],
+  quoteBlocks: readonly ScorableBlock[],
+  winner: ScorableBlock,
+  segment: AnchorSegment,
+  contextChars: number
+): boolean {
+  const stored = storedBlockText(segment);
+  if (winner.text === stored || !stored) return true;
+
+  const storedCounts = tokenCounts(stored);
+  const winnerCounts = tokenCounts(winner.text);
+  const storedShare = tokenShare(storedCounts, winnerCounts);
+  const winnerShare = tokenShare(winnerCounts, storedCounts);
+  const overlap = Math.min(storedShare, winnerShare);
+  // A pure append or trim: one text contains the other (or nearly does), the
+  // block type still matches, and the stored context survives beside the quote.
+  const grown =
+    (winner.text.includes(stored) ||
+      stored.includes(winner.text) ||
+      Math.max(storedShare, winnerShare) >= GROWN_CONTAINMENT) &&
+    winner.type === segmentStringField(segment, 'blockType') &&
+    contextChars >= GROWN_CONTEXT_CHARS;
+  if (overlap < BLOCK_OVERLAP_FLOOR && !grown) return false;
+
+  // A near-copy elsewhere means the accepted block is not reliably unique.
+  if (!quoteBlocks.some((block) => blockOverlap(block.text, stored) >= NEAR_COPY_OVERLAP)) {
+    return true;
+  }
+  const nearCopies = blocks.filter(
+    (block) => block.text !== stored && blockOverlap(block.text, stored) >= NEAR_COPY_OVERLAP
+  ).length;
+  return nearCopies < 2;
+}
+
+/** Stored context characters that agree around one occurrence. */
+export function occurrenceContextChars(
+  text: string,
+  match: QuoteMatch,
+  segment: AnchorSegment
+): number {
+  const score = contextScore(
+    text,
+    match.start,
+    match.end,
+    segmentStringField(segment, 'prefix'),
+    segmentStringField(segment, 'suffix')
+  );
+  return Math.floor(score / CONTEXT_WEIGHT);
 }
 
 /**

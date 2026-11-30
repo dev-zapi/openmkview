@@ -25,6 +25,15 @@ export const HEADING_PREFIX_WEIGHT = 60;
  */
 export const EXACT_MATCH_BONUS = 1;
 
+/* Block-witness thresholds (mirrors anchorScoring.ts; ADR-0005, #50). */
+export const BLOCK_OVERLAP_FLOOR = 0.6;
+export const NEAR_COPY_OVERLAP = 0.8;
+export const GROWN_CONTAINMENT = 0.95;
+export const GROWN_CONTEXT_CHARS = 24;
+
+/* One CJK/Korean character, or a run of letters/digits. */
+const TOKEN_PATTERN = /[㐀-䶿一-鿿豈-﫿぀-ヿ가-힯]|[\p{L}\p{N}]+/gu;
+
 /* ------------------------------------------------------------------------- *
  * Segment fields (mirrors anchorScoring.ts)
  * ------------------------------------------------------------------------- */
@@ -174,6 +183,81 @@ function occurrenceScore(blockScore, text, match, segment, quote) {
   );
 }
 
+function tokenCounts(text) {
+  const counts = new Map();
+  for (const match of text.matchAll(TOKEN_PATTERN)) {
+    const key = match[0].toLowerCase();
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/** Share of `part`'s tokens that `whole` contains (multiset). */
+function tokenShare(part, whole) {
+  let total = 0;
+  let kept = 0;
+  for (const [key, count] of part) {
+    total += count;
+    kept += Math.min(count, whole.get(key) ?? 0);
+  }
+  return total === 0 ? 0 : kept / total;
+}
+
+/** The stored block text of a text segment, normalized like every block text. */
+function storedBlockText(segment) {
+  return normalizeBlockText(segmentStringField(segment, 'blockText'));
+}
+
+/** Token overlap of two block texts, counted in both directions. */
+function blockOverlap(left, right) {
+  const leftCounts = tokenCounts(left);
+  const rightCounts = tokenCounts(right);
+  return Math.min(tokenShare(leftCounts, rightCounts), tokenShare(rightCounts, leftCounts));
+}
+
+/**
+ * The selected occurrence is accepted only when its block is still the stored
+ * block (mirrors anchorScoring.ts; ADR-0005, #50).
+ */
+function occurrenceIsSupported(blocks, quoteBlocks, winner, segment, contextChars) {
+  const stored = storedBlockText(segment);
+  if (winner.text === stored || !stored) return true;
+
+  const storedCounts = tokenCounts(stored);
+  const winnerCounts = tokenCounts(winner.text);
+  const storedShare = tokenShare(storedCounts, winnerCounts);
+  const winnerShare = tokenShare(winnerCounts, storedCounts);
+  const overlap = Math.min(storedShare, winnerShare);
+  const grown =
+    (winner.text.includes(stored) ||
+      stored.includes(winner.text) ||
+      Math.max(storedShare, winnerShare) >= GROWN_CONTAINMENT) &&
+    winner.type === segmentStringField(segment, 'blockType') &&
+    contextChars >= GROWN_CONTEXT_CHARS;
+  if (overlap < BLOCK_OVERLAP_FLOOR && !grown) return false;
+
+  if (!quoteBlocks.some((block) => blockOverlap(block.text, stored) >= NEAR_COPY_OVERLAP)) {
+    return true;
+  }
+  const nearCopies = blocks.filter(
+    (block) => block.text !== stored && blockOverlap(block.text, stored) >= NEAR_COPY_OVERLAP
+  ).length;
+  return nearCopies < 2;
+}
+
+/** Stored context characters that agree around one occurrence. */
+function occurrenceContextChars(text, match, segment) {
+  return Math.floor(
+    contextScore(
+      text,
+      match.start,
+      match.end,
+      segmentStringField(segment, 'prefix'),
+      segmentStringField(segment, 'suffix')
+    ) / CONTEXT_WEIGHT
+  );
+}
+
 /**
  * Highest score wins. Equal best scores across different tie keys cannot be
  * told apart by content, context, or heading path: never guess (ADR-0005).
@@ -249,10 +333,22 @@ function locateTextSegment(blocks, segment) {
 
   // Equal best scores in different blocks never resolve; within one block,
   // document order decides (the block id is the tie key).
-  return selectBestOccurrence(
+  const best = selectBestOccurrence(
     occurrences,
     (occurrence) => blocks[occurrence.candidate].id
-  ) !== null;
+  );
+  if (!best) return false;
+
+  // The chosen occurrence must still sit in the block it was anchored to; a
+  // surviving quote elsewhere is Outdated, not a silent jump (#50).
+  const winner = blocks[best.candidate];
+  return occurrenceIsSupported(
+    blocks,
+    occurrences.map((occurrence) => blocks[occurrence.candidate]),
+    winner,
+    segment,
+    occurrenceContextChars(winner.text, best, segment)
+  );
 }
 
 function locateBlockSegment(blocks, segment) {

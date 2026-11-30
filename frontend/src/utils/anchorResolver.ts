@@ -10,6 +10,8 @@ import {
   findQuoteMatches,
   isBlockSegment,
   isTextSegment,
+  occurrenceContextChars,
+  occurrenceIsSupported,
   occurrenceScore,
   outdatedFromAnchor,
   segmentQuote,
@@ -81,6 +83,20 @@ function bestOccurrence(
   // context, or heading path: never guess (ADR-0005 / story 18).
   const best = selectBestOccurrence(occurrences, (occurrence) => occurrence.candidate.id);
   if (!best) return null;
+
+  // The chosen occurrence must still sit in the block it was anchored to. A
+  // quote that survives elsewhere is not followed out of its block (#50).
+  if (
+    !occurrenceIsSupported(
+      blocks,
+      occurrences.map((occurrence) => occurrence.candidate),
+      best.candidate,
+      segment,
+      occurrenceContextChars(best.candidate.text, best, segment)
+    )
+  ) {
+    return null;
+  }
 
   return {
     block: best.candidate,
