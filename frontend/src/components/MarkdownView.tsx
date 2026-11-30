@@ -973,6 +973,39 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
     });
   };
 
+  /**
+   * Wrap every Markdown body table in the shared table wrapper and add the
+   * Expand table action row. The wrapper is the Annotation block; its content
+   * text comes only from the table, so this injected chrome never affects
+   * search or Anchor ranges. Idempotent for repeated preparation passes.
+   */
+  const setupTableExpandActions = (container: HTMLElement) => {
+    const tables = Array.from(container.querySelectorAll('table'));
+    for (const table of tables) {
+      if (table.closest('.table-wrapper')) continue;
+      if (table.closest('.code-block-wrapper')) continue;
+
+      const wrapper = document.createElement('div');
+      wrapper.className = 'table-wrapper';
+      table.parentNode?.insertBefore(wrapper, table);
+      wrapper.appendChild(table);
+
+      const actionRow = document.createElement('div');
+      actionRow.className = 'table-action-row';
+
+      const expandButton = document.createElement('button');
+      expandButton.type = 'button';
+      expandButton.className = 'table-expand-btn';
+      expandButton.setAttribute('aria-label', 'Expand table');
+      expandButton.title = 'Expand table';
+      expandButton.innerHTML =
+        '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>';
+
+      actionRow.appendChild(expandButton);
+      wrapper.insertBefore(actionRow, table);
+    }
+  };
+
   const renderMarkdown = async () => {
     const content = markdownBody();
     if (!content) {
@@ -993,9 +1026,6 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
       let html = await marked.parse(content) as string;
 
       html = sanitizeMarkdownHtml(html);
-
-      html = html.replace(/<table>/g, '<div class="table-wrapper"><table>')
-        .replace(/<\/table>/g, '</table></div>');
 
       const codeBlockRegex = /<pre class="shiki-code-block" data-lang="([^"]*)"><code class="language-[^"]*">([\s\S]*?)<\/code><\/pre>/g;
       const codeBlocks: { lang: string; code: string }[] = [];
@@ -1039,6 +1069,9 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
 
           // Setup internal link click handlers
           setupInternalLinkHandlers(containerRef);
+
+          // Normalize body tables and add the Expand table action.
+          setupTableExpandActions(containerRef);
 
           // Assign stable block identities and annotation markers.
           prepareAnnotationPass();
