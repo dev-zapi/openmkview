@@ -1,4 +1,4 @@
-import { collectTextNodes, ANNOTATION_HIGHLIGHT_ATTR } from './rangeHighlight';
+import { collectTextNodes, isChromeText, ANNOTATION_HIGHLIGHT_ATTR } from './rangeHighlight';
 
 const SEARCH_MARK_ATTR = 'data-search-highlight';
 const SEARCH_MATCH_CLASS = 'search-match';
@@ -14,6 +14,12 @@ const shouldSkipTextNode = (node: Text): boolean => {
 
   // Search must not retokenize annotated text; annotation offsets stay valid.
   if (parent.closest(`mark[${ANNOTATION_HIGHLIGHT_ATTR}]`)) {
+    return true;
+  }
+
+  // Injected UI chrome (table actions, copy buttons, diagram toggles) is never
+  // document content, so it must not become a search match.
+  if (isChromeText(node)) {
     return true;
   }
 

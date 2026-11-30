@@ -1,11 +1,40 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, waitFor, fireEvent } from '@solidjs/testing-library';
 import MarkdownView from '../../components/MarkdownView';
+import { assignBlockAnchors } from '../../utils/annotationBlocks';
+import { normalizeBlockText } from '../../utils/blockModel';
 import type { Annotation } from '../../types';
 
 global.fetch = vi.fn();
 
 const TABLE = ['# Report', '', '| Name | Status |', '| --- | --- |', '| Alpha | Ready |', '| Beta | Done |', ''].join('\n');
+
+const RAW_BARE_TABLE = [
+  '<table>',
+  '<thead><tr><th>Name</th><th>Status</th></tr></thead>',
+  '<tbody><tr><td>Alpha</td><td>Ready</td></tr></tbody>',
+  '</table>',
+].join('\n');
+
+const RAW_ATTR_TABLE = [
+  '<table class="data" border="1">',
+  '<thead><tr><th>Name</th><th>Status</th></tr></thead>',
+  '<tbody><tr><td>Alpha</td><td>Ready</td></tr></tbody>',
+  '</table>',
+].join('\n');
+
+/** Annotation identity as it existed before wrapper/action normalization. */
+function rawTableModel(heading: string, rawTable: string) {
+  const root = document.createElement('div');
+  root.innerHTML = `<h1>${heading}</h1>`;
+  const probe = document.createElement('div');
+  probe.innerHTML = rawTable;
+  root.appendChild(probe.firstElementChild!);
+  const block = assignBlockAnchors(root).find(
+    (candidate) => candidate.model.type === 'table'
+  );
+  return block!.model;
+}
 
 const MULTI_TABLE = [
   '# Tables',
@@ -112,6 +141,178 @@ describe('Expanded Table in Markdown Preview', () => {
     expect(dialog.querySelector('img')?.getAttribute('alt')).toBe('logo');
     // Text in the dialog stays selectable rather than being an image-only copy.
     expect(dialog.querySelector('table')).toBeTruthy();
+  });
+
+  it('offers the same action and dialog for bare and attributed raw HTML tables', async () => {
+    const attributedBeta = [
+      '<table class="data" id="raw-beta" border="1">',
+      '<thead><tr><th>Name</th><th>Status</th></tr></thead>',
+      '<tbody><tr><td>Beta</td><td>Done</td></tr></tbody>',
+      '</table>',
+    ].join('\n');
+    const content = ['# Raw Tables', '', RAW_BARE_TABLE, '', attributedBeta, ''].join('\n');
+
+    const { container } = render(() => <MarkdownView content={content} theme="light" />);
+
+    await waitFor(() =>
+      expect(container.querySelectorAll('button[aria-label="Expand table"]')).toHaveLength(2)
+    );
+    expect(container.querySelectorAll('.table-wrapper')).toHaveLength(2);
+    for (const table of container.querySelectorAll('.table-wrapper table')) {
+      expect(table.closest('.table-action-row')).toBeNull();
+    }
+
+    const buttons = container.querySelectorAll<HTMLButtonElement>(
+      'button[aria-label="Expand table"]'
+    );
+
+    fireEvent.click(buttons[0]);
+    await waitFor(() => expect(expandedTableDialog()).toBeTruthy());
+    expect(expandedTableDialog()!.textContent).toContain('Alpha');
+    expect(expandedTableDialog()!.textContent).not.toContain('Beta');
+    fireEvent.keyDown(expandedTableDialog()!, { key: 'Escape' });
+    await waitFor(() => expect(expandedTableDialog()).toBeNull());
+
+    fireEvent.click(buttons[1]);
+    await waitFor(() => expect(expandedTableDialog()).toBeTruthy());
+    const dialog = expandedTableDialog()!;
+    expect(dialog.textContent).toContain('Beta');
+    expect(dialog.textContent).not.toContain('Alpha');
+    expect(dialog.querySelector('table')?.className).toContain('data');
+    expect(dialog.querySelector('table')?.id).toBe('raw-beta');
+  });
+
+  it('keeps raw HTML table Annotation identity stable across normalization', async () => {
+    const content = ['# Raw', '', RAW_ATTR_TABLE, ''].join('\n');
+    const { container } = render(() => <MarkdownView content={content} theme="light" />);
+    await waitFor(() => expect(container.querySelector('.table-wrapper table')).toBeTruthy());
+
+    const wrapper = container.querySelector<HTMLElement>('.table-wrapper')!;
+    const table = wrapper.querySelector('table')!;
+
+    // The wrapper is the Annotation block and already carries the action.
+    expect(wrapper.classList.contains('annotation-block')).toBe(true);
+    expect(
+      wrapper.querySelector('.table-action-row button[aria-label="Expand table"]')
+    ).toBeTruthy();
+
+    const before = rawTableModel('Raw', RAW_ATTR_TABLE);
+
+    expect(wrapper.getAttribute('data-block-id')).toBe(before.id);
+    expect(before.type).toBe('table');
+    expect(before.text).toBe(normalizeBlockText(table.textContent || ''));
+    expect(before.headingPath).toEqual(['Raw']);
+  });
+
+  it('does not mark an existing raw HTML table Annotation Outdated', async () => {
+    const content = ['# Raw', '', RAW_ATTR_TABLE, ''].join('\n');
+    const before = rawTableModel('Raw', RAW_ATTR_TABLE);
+    const annotation: Annotation = {
+      id: 41,
+      projectId: 1,
+      relativePath: 'raw.md',
+      anchor: {
+        version: 1,
+        segments: [
+          {
+            kind: 'block',
+            blockHash: before.id,
+            blockText: before.text,
+            blockType: 'table',
+            headingPath: before.headingPath,
+          },
+        ],
+      },
+      snapshot: null,
+      resolved: false,
+      createdAt: '2026-01-01 00:00:00',
+      updatedAt: '2026-01-01 00:00:00',
+      notes: [],
+    };
+    (global.fetch as any).mockResolvedValue(jsonResponse([annotation]));
+    const { annotationStore } = await import('../../stores/annotationStore');
+    await annotationStore.load(1, 'raw.md');
+
+    const { container } = render(() => (
+      <MarkdownView
+        content={content}
+        theme="light"
+        projectId={1}
+        currentFilePath="raw.md"
+      />
+    ));
+
+    await waitFor(() => {
+      expect(
+        container.querySelector('.table-wrapper')?.getAttribute('data-annotation-id')
+      ).toBe('41');
+    });
+    expect(annotationStore.outdatedSnapshots().has(41)).toBe(false);
+    expect(
+      container
+        .querySelector('.table-wrapper .annotation-marker')
+        ?.classList.contains('has-annotation')
+    ).toBe(true);
+  });
+
+  it('keeps sanitized raw table attributes while excluding action chrome from content', async () => {
+    const raw = [
+      '# Raw',
+      '',
+      '<table class="data" id="raw-table" border="1" onclick="alert(1)">',
+      '<thead><tr><th>Name</th><th>Status</th></tr></thead>',
+      '<tbody><tr><td>Alpha</td><td><script>alert(2)</script>Ready</td></tr></tbody>',
+      '</table>',
+      '',
+    ].join('\n');
+
+    const { container } = render(() => <MarkdownView content={raw} theme="light" />);
+    await waitFor(() => expect(container.querySelector('.table-wrapper table')).toBeTruthy());
+
+    const table = container.querySelector<HTMLTableElement>('.table-wrapper table')!;
+    expect(table.classList.contains('data')).toBe(true);
+    expect(table.id).toBe('raw-table');
+    expect(table.getAttribute('border')).toBe('1');
+    expect(table.getAttribute('onclick')).toBeNull();
+    expect(table.querySelector('script')).toBeNull();
+    expect(table.textContent).toContain('Ready');
+
+    // Annotation block text comes from the table only, never the action row.
+    const markerLabel = container
+      .querySelector('.table-wrapper .annotation-marker')
+      ?.getAttribute('aria-label');
+    expect(markerLabel).toContain('NameStatus');
+    expect(markerLabel).not.toContain('Expand table');
+
+    fireEvent.click(container.querySelector('button[aria-label="Expand table"]')!);
+    await waitFor(() => expect(expandedTableDialog()).toBeTruthy());
+    const dialog = expandedTableDialog()!;
+    expect(dialog.querySelector('table')?.id).toBe('raw-table');
+    expect(dialog.querySelector('table')?.getAttribute('class')).toContain('data');
+    expect(dialog.querySelector('script')).toBeNull();
+    expect(dialog.textContent).toContain('Ready');
+  });
+
+  it('leaves the Frontmatter panel table without the action beside a raw body table', async () => {
+    const withFrontmatter = [
+      '---',
+      'title: Raw',
+      '---',
+      '',
+      '# Raw',
+      '',
+      RAW_BARE_TABLE,
+      '',
+    ].join('\n');
+
+    const { container } = render(() => (
+      <MarkdownView content={withFrontmatter} theme="light" />
+    ));
+
+    await waitFor(() => expect(container.querySelector('.table-wrapper')).toBeTruthy());
+    expect(container.querySelector('.frontmatter-table')).toBeTruthy();
+    expect(container.querySelector('.frontmatter-table .table-expand-btn')).toBeNull();
+    expect(container.querySelectorAll('button[aria-label="Expand table"]')).toHaveLength(1);
   });
 
   it('omits search and annotation highlights but keeps their text', async () => {
