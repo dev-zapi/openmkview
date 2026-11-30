@@ -66,6 +66,21 @@ describe('rangeHighlight utils', () => {
     expect(root.textContent).toBe('alpha beta gamma');
   });
 
+  it('excludes injected table action chrome from indexed block text', () => {
+    const root = document.createElement('div');
+    root.innerHTML =
+      '<div class="table-wrapper">' +
+      '<div class="table-action-row">Expand table</div>' +
+      '<table><thead><tr><th>Name</th></tr></thead>' +
+      '<tbody><tr><td>Alpha</td></tr></tbody></table>' +
+      '</div>';
+    const wrapper = root.firstElementChild as HTMLElement;
+
+    const index = buildBlockTextIndex(wrapper);
+
+    expect(index.text).toBe('NameAlpha');
+  });
+
   it('clears only annotation highlights and preserves text', () => {
     const root = paragraph('preview search preview');
     const search = document.createElement('mark');

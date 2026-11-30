@@ -32,13 +32,15 @@ export interface RangeHighlightOptions {
 
 const CHROME_SELECTOR = [
   '.annotation-marker',
+  '.table-action-row',
   '.code-block-header',
   '.copy-button',
   '.diagram-toggle-btn',
   '.diagram-zoom-btn',
 ].join(',');
 
-function isChromeText(node: Text): boolean {
+/** True when a text node belongs to injected UI chrome, not document content. */
+export function isChromeText(node: Text): boolean {
   return Boolean(node.parentElement?.closest(CHROME_SELECTOR));
 }
 

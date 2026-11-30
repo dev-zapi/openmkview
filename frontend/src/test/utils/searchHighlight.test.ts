@@ -27,6 +27,21 @@ describe('searchHighlight utils', () => {
     expect(matches[1].classList.contains('search-match-current')).toBe(true);
   });
 
+  it('does not index injected table action chrome', () => {
+    const root = document.createElement('div');
+    root.innerHTML =
+      '<div class="table-wrapper">' +
+      '<div class="table-action-row">Expand table</div>' +
+      '<table><thead><tr><th>Name</th></tr></thead>' +
+      '<tbody><tr><td>Alpha</td></tr></tbody></table>' +
+      '</div>';
+
+    const matches = highlightSearchMatches(root, 'Expand');
+
+    expect(matches).toHaveLength(0);
+    expect(root.textContent).toContain('Alpha');
+  });
+
   it('clears existing highlight marks', () => {
     const root = document.createElement('div');
     root.innerHTML = '<p>preview search preview</p>';
