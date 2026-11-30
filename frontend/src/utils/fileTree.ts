@@ -25,6 +25,15 @@ export function getPlaceholderNotice(
   return placeholderPaths.has(normalizeTreePath(rowPath)) ? PLACEHOLDER_NOTICE_NAME : null;
 }
 
+/** Canonical directory paths that must be expanded to reveal a file. */
+export function getFileAncestorPaths(path: string | null | undefined): string[] {
+  if (!path) return [];
+  const segments = normalizeTreePath(path).split('/');
+  return segments
+    .slice(0, -1)
+    .map((_, index) => `${segments.slice(0, index + 1).join('/')}/`);
+}
+
 /** Recursively drop Hidden Entries when the show-hidden preference is off. */
 export function filterVisibleNodes(
   nodes: FileNode[],

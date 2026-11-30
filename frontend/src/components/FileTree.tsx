@@ -1,4 +1,4 @@
-import { Component, onMount, onCleanup, createEffect } from 'solid-js';
+import { Component, onMount, onCleanup, createEffect, untrack } from 'solid-js';
 import { FileTree as PierreTree } from '@pierre/trees';
 import type { DocumentFileType, FileNode } from '../types';
 import { fileStore } from '../stores/fileStore';
@@ -8,6 +8,7 @@ import { exportDocument, type ExportFormat } from '../utils/markdownExport';
 import {
   collectPlaceholderPaths,
   fileNodesToPaths,
+  getFileAncestorPaths,
   getPlaceholderNotice,
   normalizeTreePath,
 } from '../utils/fileTree';
@@ -412,8 +413,9 @@ const FileTree: Component<FileTreeProps> = (props) => {
     model = new PierreTree({
       paths,
       itemHeight: props.itemHeight,
-      // Keep the tree collapsed until the user expands it.
+      // Keep the tree collapsed except for the current file's ancestors.
       initialExpansion: 'closed',
+      initialExpandedPaths: getFileAncestorPaths(fileStore.currentFile()?.path),
       flattenEmptyDirectories: true,
       search: true,
       // Static, trusted CSS for the fixed search field, glass-header overlap,
@@ -457,8 +459,13 @@ const FileTree: Component<FileTreeProps> = (props) => {
   createEffect(() => {
     refreshPlaceholderPaths();
     const paths = fileNodesToPaths(props.nodes, fileTreeVisibilityStore.showHidden());
+    // Opening a file must not reset the tree; only path updates (including
+    // project refresh) rebuild expansion around the document active then.
+    const currentFilePath = untrack(() => fileStore.currentFile()?.path);
     if (model) {
-      model.resetPaths(paths);
+      model.resetPaths(paths, {
+        initialExpandedPaths: getFileAncestorPaths(currentFilePath),
+      });
     }
   });
 

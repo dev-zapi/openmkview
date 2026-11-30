@@ -5,6 +5,7 @@ import {
   collectPlaceholderPaths,
   fileNodesToPaths,
   filterVisibleNodes,
+  getFileAncestorPaths,
   getPlaceholderNotice,
   normalizeTreePath,
 } from '../../utils/fileTree';
@@ -55,6 +56,16 @@ describe('fileTree utils', () => {
     );
     expect(getPlaceholderNotice(placeholders, 'node_modules', false)).toBeNull();
     expect(getPlaceholderNotice(placeholders, 'src', true)).toBeNull();
+  });
+
+  it('lists every ancestor directory needed to reveal a nested file', () => {
+    expect(getFileAncestorPaths('docs/guides/deep/README.md')).toEqual([
+      'docs/',
+      'docs/guides/',
+      'docs/guides/deep/',
+    ]);
+    expect(getFileAncestorPaths('README.md')).toEqual([]);
+    expect(getFileAncestorPaths(null)).toEqual([]);
   });
 
   it('filters Hidden Entries when the toggle is off', () => {
