@@ -32,6 +32,7 @@ const ExpandedTableDialog: Component<ExpandedTableDialogProps> = (props) => {
         <DialogClose onClick={props.onClose} />
         <div
           class="expanded-table-content"
+          style={{ '--md-table-white-space': 'normal' }}
           ref={(element) => element.replaceChildren(props.table)}
         />
       </DialogContent>
