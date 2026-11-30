@@ -1,0 +1,47 @@
+/* The shared DialogContent supplies the fixed modal shell, motion, overlay,
+   focus trap, and close behavior. This dialog only adjusts its box so the
+   copied table can scroll independently while the header stays visible. The
+   doubled class outranks the primitive's utility classes deterministically. */
+.expanded-table-dialog.expanded-table-dialog {
+  display: flex;
+  flex-direction: column;
+  width: fit-content;
+  max-width: calc(100vw - 48px);
+  max-height: calc(100vh - 96px);
+  padding: 0;
+  overflow: hidden;
+}
+
+.expanded-table-header {
+  flex: 0 0 auto;
+  padding: 12px 48px 12px 16px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.expanded-table-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text-h);
+}
+
+.expanded-table-content {
+  min-height: 0;
+  padding: 16px;
+  overflow: auto;
+}
+
+.expanded-table-content table {
+  margin: 0;
+}
+
+@media (max-width: 768px) {
+  .expanded-table-dialog.expanded-table-dialog {
+    max-width: calc(100vw - 24px);
+    max-height: calc(100vh - 48px);
+  }
+
+  .expanded-table-content {
+    padding: 8px;
+  }
+}
