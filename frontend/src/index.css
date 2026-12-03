@@ -551,9 +551,10 @@ body {
   }
 }
 
-/* Dialog overlay fade (ui/Dialog passes the .dialog-overlay class) */
-.dialog-overlay {
-  animation: fadeIn 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+/* Shared overlay fade, including native dialog backdrops. */
+.dialog-overlay,
+.dialog-overlay-native[open]::backdrop {
+  animation: fadeIn 0.2s cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 
 /* Inline busy spinner for buttons; currentColor tracks the variant text */
@@ -652,7 +653,8 @@ body {
   .settings-overlay,
   .settings-panel,
   .save-check,
-  .dialog-overlay {
+  .dialog-overlay,
+  .dialog-overlay-native[open]::backdrop {
     animation: none;
   }
 

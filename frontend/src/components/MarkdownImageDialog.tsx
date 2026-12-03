@@ -42,6 +42,25 @@ export default function MarkdownImageDialog(props: {
   onClose: () => void;
 }) {
   let dialog!: HTMLDialogElement;
+  let closing = false;
+
+  const dismiss = async () => {
+    if (closing) return;
+    closing = true;
+
+    // Reverse from the current frame, including when Escape interrupts opening.
+    const animations = dialog.getAnimations({ subtree: true }).filter(
+      (animation) =>
+        animation instanceof CSSAnimation &&
+        (animation.animationName === 'scaleIn' || animation.animationName === 'fadeIn'),
+    );
+    for (const animation of animations) {
+      animation.playbackRate = -4 / 3;
+      animation.play();
+    }
+    await Promise.allSettled(animations.map((animation) => animation.finished));
+    if (dialog.open) dialog.close();
+  };
 
   onMount(() => dialog.showModal());
   onCleanup(() => {
@@ -53,15 +72,19 @@ export default function MarkdownImageDialog(props: {
     <Portal>
       <dialog
         ref={dialog}
-        class="markdown-image-dialog"
+        class="markdown-image-dialog animate-scale-in dialog-overlay-native"
         aria-label="Image preview"
         onClose={props.onClose}
+        onCancel={(event) => {
+          event.preventDefault();
+          void dismiss();
+        }}
         onClick={(event) => {
-          if (event.target === dialog) dialog.close();
+          if (event.target === dialog) void dismiss();
         }}
       >
         <div class="markdown-image-panel">
-          <button type="button" class="markdown-image-close" onClick={() => dialog.close()}>
+          <button type="button" class="markdown-image-close" onClick={() => void dismiss()}>
             Close
           </button>
           <ImagePreview
