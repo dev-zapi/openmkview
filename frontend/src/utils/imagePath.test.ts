@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { resolveImagePath } from './markdown';
+import { createMarkdownPipeline, sanitizeMarkdownHtml } from './sanitizedMarkdown';
 
 describe('resolveImagePath', () => {
   it('should resolve relative path in same directory', () => {
@@ -54,48 +55,30 @@ describe('resolveImagePath', () => {
 });
 
 describe('Markdown image URL rewrite rules', () => {
-  it('should rewrite relative image to raw API URL', () => {
-    const currentFilePath = 'docs/readme.md';
-    const projectId = 1;
-    const imageHref = 'image.png';
-    const absolutePath = resolveImagePath(currentFilePath, imageHref);
-    const expectedUrl = `/api/files/raw?path=${encodeURIComponent(absolutePath)}&project_id=${projectId}`;
-    expect(expectedUrl).toBe('/api/files/raw?path=docs%2Fimage.png&project_id=1');
+  function imageSrc(markdown: string, currentFilePath = 'docs/readme.md') {
+    const pipeline = createMarkdownPipeline({ currentFilePath, projectId: 8 });
+    const template = document.createElement('template');
+    template.innerHTML = sanitizeMarkdownHtml(pipeline.parse(markdown) as string);
+    return template.content.querySelector('img')?.getAttribute('src');
+  }
+
+  it.each([
+    ['readme.md', './assets/2026-12-03-stage0-ui/06-product-tax-fields.png',
+      'assets%2F2026-12-03-stage0-ui%2F06-product-tax-fields.png'],
+    ['docs/readme.md', 'image.png', 'docs%2Fimage.png'],
+    ['docs/sub/readme.md', '../image.png', 'docs%2Fimage.png'],
+    ['docs/readme.md', '<images/my image.png>', 'docs%2Fimages%2Fmy%20image.png'],
+  ])('rewrites a local image in %s (%s)', (file, href, encodedPath) => {
+    expect(imageSrc(`![image](${href})`, file)).toBe(
+      `/api/files/raw?relativePath=${encodedPath}&project_id=8`,
+    );
   });
 
-  it('should not rewrite absolute URLs', () => {
-    const imageHref = 'https://example.com/image.png';
-    const shouldRewrite = !imageHref.startsWith('http') && !imageHref.startsWith('data:') && !imageHref.startsWith('//');
-    expect(shouldRewrite).toBe(false);
-  });
-
-  it('should not rewrite data URLs', () => {
-    const imageHref = 'data:image/png;base64,abc123';
-    const shouldRewrite = !imageHref.startsWith('http') && !imageHref.startsWith('data:') && !imageHref.startsWith('//');
-    expect(shouldRewrite).toBe(false);
-  });
-
-  it('should not rewrite protocol-relative URLs', () => {
-    const imageHref = '//example.com/image.png';
-    const shouldRewrite = !imageHref.startsWith('http') && !imageHref.startsWith('data:') && !imageHref.startsWith('//');
-    expect(shouldRewrite).toBe(false);
-  });
-
-  it('should rewrite relative path with ../', () => {
-    const currentFilePath = 'docs/sub/readme.md';
-    const projectId = 1;
-    const imageHref = '../image.png';
-    const absolutePath = resolveImagePath(currentFilePath, imageHref);
-    const expectedUrl = `/api/files/raw?path=${encodeURIComponent(absolutePath)}&project_id=${projectId}`;
-    expect(expectedUrl).toBe('/api/files/raw?path=docs%2Fimage.png&project_id=1');
-  });
-
-  it('should encode special characters in path', () => {
-    const currentFilePath = 'docs/readme.md';
-    const projectId = 1;
-    const imageHref = 'images/my image.png';
-    const absolutePath = resolveImagePath(currentFilePath, imageHref);
-    const expectedUrl = `/api/files/raw?path=${encodeURIComponent(absolutePath)}&project_id=${projectId}`;
-    expect(expectedUrl).toContain('my%20image.png');
+  it.each([
+    'https://example.com/image.png',
+    'data:image/png;base64,abc123',
+    '//example.com/image.png',
+  ])('preserves %s', (href) => {
+    expect(imageSrc(`![image](${href})`)).toBe(href);
   });
 });

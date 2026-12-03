@@ -1,3 +1,4 @@
+import { api } from '../services/api';
 import { Marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { escapeHtml } from './html';
@@ -47,8 +48,8 @@ export function createMarkdownPipeline(options: MarkdownPipelineOptions = {}): M
 
         if (href && !href.startsWith('http') && !href.startsWith('data:') && !href.startsWith('//')) {
           if (options.currentFilePath && options.projectId) {
-            const absolutePath = resolveImagePath(options.currentFilePath, href);
-            imageUrl = `/api/files/raw?path=${encodeURIComponent(absolutePath)}&project_id=${options.projectId}`;
+            const relativePath = resolveImagePath(options.currentFilePath, href);
+            imageUrl = api.getFileRawUrl(relativePath, options.projectId);
           }
         }
 
