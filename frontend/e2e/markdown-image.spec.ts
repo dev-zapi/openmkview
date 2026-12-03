@@ -54,15 +54,34 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
       expect(await overflows()).toBe(true);
       await preview.getByRole('button', { name: 'Fit Window' }).click();
       expect(await overflows()).toBe(false);
+      const bounds = await viewport.boundingBox();
+      if (!bounds) throw new Error('Missing image viewport');
+      const x = bounds.x + bounds.width / 2;
+      const y = bounds.y + bounds.height / 2;
+      const offset = () => viewport.evaluate((el) => el.scrollLeft);
+      await page.mouse.move(x, y);
+      await page.mouse.wheel(0, -750);
+      await expect.poll(offset).toBeGreaterThan(100);
+      const zoomedOffset = await offset();
+      await page.mouse.down();
+      await page.mouse.move(x - 75, y - 50, { steps: 4 });
+      await expect.poll(offset).toBeGreaterThan(zoomedOffset + 60);
+      await page.mouse.up();
+      await expect(viewport).not.toHaveClass(/image-content-dragging/);
+      await page.mouse.wheel(0, 1000);
+      await expect.poll(overflows).toBe(false);
+
       await page.keyboard.press('Escape');
       await expect(preview).toBeHidden();
       await expect(screenshot).toBeFocused();
 
+      await page.setViewportSize({ width: 1440, height: 900 });
       await page.getByRole('link', { name: 'Linked screenshot' }).click();
       await expect(page).toHaveURL(/#destination$/);
       await expect(preview).toBeHidden();
       await page.getByRole('button', { name: 'Enlarge image: Linked screenshot' }).click();
       await expect(preview).toBeVisible();
+      await expect.poll(async () => (await preview.boundingBox())?.width).toBe(1424);
       await preview.getByRole('button', { name: 'Close', exact: true }).click();
 
       await page.getByRole('button', { name: 'Expand table' }).click();

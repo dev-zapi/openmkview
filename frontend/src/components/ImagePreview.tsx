@@ -42,6 +42,67 @@ const ImagePreview: Component<ImagePreviewProps> = (props) => {
     setScale(Math.max(scale() - 25, props.embedded ? Math.min(scale(), 25) : 25));
   };
 
+  const [dragging, setDragging] = createSignal(false);
+  let fittedScale = 100;
+  let previewImage: HTMLImageElement | undefined;
+  let drag: { pointerId: number; x: number; y: number; left: number; top: number } | undefined;
+
+  const handleWheel = (event: WheelEvent) => {
+    const viewport = imageContentRef;
+    const image = previewImage;
+    if (!props.embedded || !viewport || !image || loading() || error() || !event.deltaY) return;
+    if (event.ctrlKey || event.metaKey) return;
+
+    event.preventDefault();
+    const previous = scale();
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1;
+    const delta = event.deltaY * unit;
+    const minimum = Math.min(fittedScale, 25, previous);
+    const next = Math.min(300, Math.max(minimum, previous * Math.exp(-delta * 0.002)));
+    if (next === previous) return;
+
+    const before = image.getBoundingClientRect();
+    const relativeX = Math.max(0, Math.min(1, (event.clientX - before.left) / before.width));
+    const relativeY = Math.max(0, Math.min(1, (event.clientY - before.top) / before.height));
+    setScale(next);
+
+    const after = image.getBoundingClientRect();
+    const bounds = viewport.getBoundingClientRect();
+    const layoutRatio = viewport.offsetWidth / bounds.width;
+    viewport.scrollLeft += (after.left - before.left + relativeX * (after.width - before.width)) * layoutRatio;
+    viewport.scrollTop += (after.top - before.top + relativeY * (after.height - before.height)) * layoutRatio;
+  };
+
+  const startDrag = (event: PointerEvent & { currentTarget: HTMLDivElement }) => {
+    if (!props.embedded || event.pointerType !== 'mouse' || event.button !== 0 || drag) return;
+    const viewport = event.currentTarget;
+    if (event.target !== previewImage) return;
+    if (viewport.scrollWidth <= viewport.clientWidth && viewport.scrollHeight <= viewport.clientHeight) return;
+
+    event.preventDefault();
+    viewport.setPointerCapture(event.pointerId);
+    drag = {
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      left: viewport.scrollLeft,
+      top: viewport.scrollTop,
+    };
+    setDragging(true);
+  };
+
+  const moveDrag = (event: PointerEvent & { currentTarget: HTMLDivElement }) => {
+    if (drag?.pointerId !== event.pointerId) return;
+    event.currentTarget.scrollLeft = drag.left + drag.x - event.clientX;
+    event.currentTarget.scrollTop = drag.top + drag.y - event.clientY;
+  };
+
+  const stopDrag = (event: PointerEvent) => {
+    if (drag?.pointerId !== event.pointerId) return;
+    drag = undefined;
+    setDragging(false);
+  };
+
   let imageContentRef: HTMLDivElement | undefined;
 
   const handleFitWindow = () => {
@@ -62,6 +123,7 @@ const ImagePreview: Component<ImagePreviewProps> = (props) => {
     const scaleY = (containerHeight / imgHeight) * 100;
     
     const fitScale = Math.min(scaleX, scaleY, 100);
+    fittedScale = fitScale;
     setScale(props.embedded ? fitScale : Math.round(fitScale));
   };
 
@@ -184,7 +246,17 @@ const ImagePreview: Component<ImagePreviewProps> = (props) => {
             </Show>
           </div>
         </div>
-        <div class="image-content" ref={imageContentRef}>
+        <div
+          class="image-content"
+          classList={{ 'image-content-dragging': dragging() }}
+          ref={imageContentRef}
+          on:wheel={handleWheel}
+          onPointerDown={startDrag}
+          onPointerMove={moveDrag}
+          onPointerUp={stopDrag}
+          onPointerCancel={stopDrag}
+          onLostPointerCapture={stopDrag}
+        >
           <Show when={loading()}>
             <div class="image-loading-overlay">
               <div class="spinner"></div>
@@ -203,6 +275,8 @@ const ImagePreview: Component<ImagePreviewProps> = (props) => {
           <img
             src={props.src}
             alt={props.fileName}
+            ref={previewImage}
+            draggable={props.embedded ? false : undefined}
             onLoad={handleLoad}
             onError={handleError}
             style={{

@@ -13,7 +13,7 @@
   position: fixed;
   inset: 0;
   margin: auto;
-  width: min(72rem, calc(100vw - 1rem));
+  width: calc(100% - 1rem);
   height: calc(100dvh - 2rem);
   max-width: none;
   max-height: none;
@@ -68,4 +68,11 @@
   max-width: none;
   max-height: none;
   margin: auto;
+  cursor: grab;
+}
+
+.markdown-image-panel .image-content-dragging,
+.markdown-image-panel .image-content-dragging img {
+  cursor: grabbing;
+  user-select: none;
 }
