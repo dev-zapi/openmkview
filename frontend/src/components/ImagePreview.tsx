@@ -4,6 +4,7 @@ interface ImagePreviewProps {
   src: string;
   fileName: string;
   fileSize?: number;
+  embedded?: boolean;
 }
 
 const formatFileSize = (bytes: number): string => {
@@ -25,6 +26,7 @@ const ImagePreview: Component<ImagePreviewProps> = (props) => {
     setImageWidth(img.naturalWidth);
     setImageHeight(img.naturalHeight);
     setLoading(false);
+    if (props.embedded) handleFitWindow();
   };
 
   const handleError = () => {
@@ -37,7 +39,7 @@ const ImagePreview: Component<ImagePreviewProps> = (props) => {
   };
 
   const handleZoomOut = () => {
-    setScale(Math.max(scale() - 25, 25));
+    setScale(Math.max(scale() - 25, props.embedded ? Math.min(scale(), 25) : 25));
   };
 
   let imageContentRef: HTMLDivElement | undefined;
@@ -51,15 +53,16 @@ const ImagePreview: Component<ImagePreviewProps> = (props) => {
       return;
     }
     
-    const containerRect = imageContentRef.getBoundingClientRect();
-    const containerWidth = containerRect.width;
-    const containerHeight = containerRect.height;
-    
+    const bounds = imageContentRef.getBoundingClientRect();
+    const containerWidth = props.embedded ? imageContentRef.clientWidth - 32 : bounds.width;
+    const containerHeight = props.embedded ? imageContentRef.clientHeight - 32 : bounds.height;
+    if (containerWidth <= 0 || containerHeight <= 0) return;
+
     const scaleX = (containerWidth / imgWidth) * 100;
     const scaleY = (containerHeight / imgHeight) * 100;
     
     const fitScale = Math.min(scaleX, scaleY, 100);
-    setScale(Math.round(fitScale));
+    setScale(props.embedded ? fitScale : Math.round(fitScale));
   };
 
   const handleFullscreen = () => {
@@ -151,7 +154,7 @@ const ImagePreview: Component<ImagePreviewProps> = (props) => {
                 <line x1="8" y1="11" x2="14" y2="11"/>
               </svg>
             </button>
-            <span class="scale-value">{scale()}%</span>
+            <span class="scale-value">{Math.round(scale())}%</span>
             <button onClick={handleZoomIn} title="Zoom In">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <circle cx="11" cy="11" r="8"/>
@@ -164,19 +167,21 @@ const ImagePreview: Component<ImagePreviewProps> = (props) => {
                 <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
               </svg>
             </button>
-            <button onClick={handleFullscreen} title="Fullscreen">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
-                <line x1="21" y1="21" x2="3" y2="3"/>
-              </svg>
-            </button>
-            <button onClick={handleDownload} title="Download">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                <polyline points="7 10 12 15 17 10"/>
-                <line x1="12" y1="15" x2="12" y2="3"/>
-              </svg>
-            </button>
+            <Show when={!props.embedded}>
+              <button onClick={handleFullscreen} title="Fullscreen">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
+                  <line x1="21" y1="21" x2="3" y2="3"/>
+                </svg>
+              </button>
+              <button onClick={handleDownload} title="Download">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                  <polyline points="7 10 12 15 17 10"/>
+                  <line x1="12" y1="15" x2="12" y2="3"/>
+                </svg>
+              </button>
+            </Show>
           </div>
         </div>
         <div class="image-content" ref={imageContentRef}>
@@ -201,7 +206,8 @@ const ImagePreview: Component<ImagePreviewProps> = (props) => {
             onLoad={handleLoad}
             onError={handleError}
             style={{
-              transform: `scale(${scale() / 100})`,
+              width: props.embedded && imageWidth() ? `${imageWidth() * scale() / 100}px` : undefined,
+              transform: props.embedded ? undefined : `scale(${scale() / 100})`,
               visibility: error() ? 'hidden' : 'visible',
             }}
           />

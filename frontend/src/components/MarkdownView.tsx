@@ -4,6 +4,7 @@ import { highlightCode, getHighlighter } from '../services/shikiService';
 import { renderDiagram, type DiagramType } from '../services/diagramService';
 import DiagramZoomModal from './DiagramZoomModal';
 import ExpandedTableDialog from './ExpandedTableDialog';
+import MarkdownImageDialog, { setupMarkdownImages } from './MarkdownImageDialog';
 import type { ZoomDiagramSource } from '../services/diagramZoomService';
 import type { Annotation, AnnotationAnchor, Heading } from '../types';
 import { parseFrontmatter, hasFrontmatter } from '../utils/frontmatter';
@@ -52,6 +53,10 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
   const [zoomModalOpen, setZoomModalOpen] = createSignal(false);
   const [zoomSource, setZoomSource] = createSignal<ZoomDiagramSource | null>(null);
   const [expandedTable, setExpandedTable] = createSignal<HTMLTableElement | null>(null);
+  const [previewImage, setPreviewImage] = createSignal<{ image: HTMLImageElement; trigger: HTMLElement }>();
+  const openImage = (image: HTMLImageElement, trigger: HTMLElement) => {
+    if (!suppressClickAfterLongPress) setPreviewImage({ image, trigger });
+  };
   let expandTableOrigin: HTMLButtonElement | undefined;
   let expandTableOriginOrdinal = -1;
   let expandTableDocumentIdentity: string | undefined;
@@ -162,6 +167,7 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
     }
     if (identity === lastDocumentIdentity) return;
     lastDocumentIdentity = identity;
+    setPreviewImage(undefined);
     if (untrack(expandedTable)) closeExpandedTableWithoutFocus();
   });
 
@@ -1203,7 +1209,10 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
 
           // Normalize body tables and add the Expand table action. The
           // Frontmatter panel is a sibling surface, not Markdown body content.
-          if (contentRef) setupTableExpandActions(contentRef);
+          if (contentRef) {
+            setupTableExpandActions(contentRef);
+            setupMarkdownImages(contentRef, openImage);
+          }
 
           // Assign stable block identities and annotation markers.
           prepareAnnotationPass();
@@ -1446,8 +1455,12 @@ const MarkdownView: Component<MarkdownViewProps> = (props) => {
             onClose={closeExpandedTableRestoringFocus}
             onFileOpen={openFileFromExpandedTable}
             onAnchorNavigate={navigateFromExpandedTable}
+            onImageOpen={openImage}
           />
         )}
+      </Show>
+      <Show when={previewImage()} keyed>
+        {(preview) => <MarkdownImageDialog {...preview} onClose={() => setPreviewImage(undefined)} />}
       </Show>
       <DiagramZoomModal
         isOpen={zoomModalOpen()}

@@ -36,6 +36,9 @@ _Avoid_: nowrap, table overflow, horizontal scroll, table scroll
 A temporary, read-only enlarged view of a table in the Markdown body, opened from that table. It supports reading and link navigation, not editing or Annotation. It uses content-first sizing up to the available viewing area and has wrapping behavior independent of Table Wrapping. It leaves the document and the body table's own settings unchanged.
 _Avoid_: table zoom, full-width table, table modal
 
+**Image Preview**:
+A temporary, zoomable view of an image opened from the rendered Markdown body or an Expanded Table. It initially fits the viewing area and can be enlarged to inspect details.
+
 **Custom Stylesheet**:
 A block of raw CSS supplied by the user that is injected to override the appearance of rendered Markdown content. Scoped to the Markdown view, so it cannot restyle the application shell.
 _Avoid_: custom CSS, user styles, theme override, user stylesheet

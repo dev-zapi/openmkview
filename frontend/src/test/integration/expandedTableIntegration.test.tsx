@@ -524,12 +524,12 @@ describe('Expanded Table in Markdown Preview', () => {
     await waitFor(() => expect(expandedTableDialog()).toBeTruthy());
     const dialog = expandedTableDialog()!;
     const close = dialog.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
-    const link = dialog.querySelector<HTMLAnchorElement>('a[href]')!;
+    const image = dialog.querySelector<HTMLElement>('.markdown-image-trigger')!;
 
     await waitFor(() => expect(document.activeElement).toBe(close));
 
     fireEvent.keyDown(dialog, { key: 'Tab', shiftKey: true });
-    expect(document.activeElement).toBe(link);
+    expect(document.activeElement).toBe(image);
     expect(dialog.contains(document.activeElement)).toBe(true);
 
     fireEvent.keyDown(dialog, { key: 'Tab' });

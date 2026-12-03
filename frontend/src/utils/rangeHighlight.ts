@@ -22,6 +22,7 @@ export const CHROME_SELECTOR = [
   '.copy-button',
   '.diagram-toggle-btn',
   '.diagram-zoom-btn',
+  '.markdown-image-action',
 ].join(',');
 
 export interface TextPosition {

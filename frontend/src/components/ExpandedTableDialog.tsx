@@ -1,6 +1,7 @@
 import { Component } from 'solid-js';
 import { Dialog, DialogClose, DialogContent } from './ui';
 import './ExpandedTableDialog.css';
+import { setupMarkdownImages } from './MarkdownImageDialog';
 
 export interface ExpandedTableDialogProps {
   /** A detached, already-sanitized copy of the originating table. */
@@ -11,6 +12,7 @@ export interface ExpandedTableDialogProps {
    */
   theme?: 'light' | 'dark';
   onClose: () => void;
+  onImageOpen?: (image: HTMLImageElement, trigger: HTMLElement) => void;
   /** Resolved project-relative path from an internal file link. */
   onFileOpen?: (path: string) => void;
   /** Fragment without the leading `#` from an in-document link. */
@@ -78,7 +80,10 @@ const ExpandedTableDialog: Component<ExpandedTableDialogProps> = (props) => {
           <div class="markdown-view expanded-table-markdown" data-theme={props.theme}>
             <div
               class="expanded-table-table"
-              ref={(element) => element.replaceChildren(props.table)}
+              ref={(element) => {
+                element.replaceChildren(props.table);
+                if (props.onImageOpen) setupMarkdownImages(element, props.onImageOpen);
+              }}
             />
           </div>
         </div>

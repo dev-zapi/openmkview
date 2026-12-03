@@ -57,10 +57,13 @@ export function createMarkdownPipeline(options: MarkdownPipelineOptions = {}): M
         const altText = text || '';
         return `<img src="${imageUrl}" alt="${escapeHtml(altText)}"${titleAttr} loading="lazy" decoding="async" />`;
       },
-      link({ href, title, text }) {
+      link({ href, title, text, tokens }) {
         const linkHref = href || '';
         const titleAttr = title ? ` title="${escapeHtml(title)}"` : '';
-        const linkText = text || '';
+        // Render image labels with the same URL handling as standalone images.
+        const linkText = tokens?.some((token) => token.type === 'image')
+          ? this.parser.parseInline(tokens)
+          : text || '';
 
         // External links, anchors, mailto, tel, etc. - open in new tab
         if (

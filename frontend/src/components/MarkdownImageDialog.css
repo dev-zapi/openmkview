@@ -1,0 +1,71 @@
+.markdown-image-trigger {
+  cursor: zoom-in;
+}
+
+.markdown-image-action {
+  margin-inline-start: 0.5rem;
+  color: var(--color-text);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.markdown-image-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(72rem, calc(100vw - 1rem));
+  height: calc(100dvh - 2rem);
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 0.75rem;
+  background: var(--color-bg);
+  color: var(--color-text);
+  overflow: hidden;
+}
+
+.markdown-image-dialog::backdrop {
+  background: rgb(0 0 0 / 65%);
+}
+
+.markdown-image-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.markdown-image-close {
+  align-self: flex-end;
+  padding: 0.5rem 1rem;
+  cursor: pointer;
+}
+
+.markdown-image-panel .image-preview {
+  flex: 1;
+  min-height: 0;
+}
+
+.markdown-image-panel .image-toolbar {
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.markdown-image-panel .image-info {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+
+.markdown-image-panel .image-content {
+  min-height: 0;
+  position: relative;
+  justify-content: flex-start;
+  align-items: flex-start;
+}
+
+.markdown-image-panel .image-content img {
+  flex: none;
+  max-width: none;
+  max-height: none;
+  margin: auto;
+}
