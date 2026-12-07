@@ -20,8 +20,11 @@ import './components/ColorPicker.css';
 import './components/ProjectEditDialog.css';
 
 const App: Component = () => {
-  const projectHook = useProject();
+  const projectHook = useProject(reportProjectSwitchError);
   const projectGit = useProjectGit(projectHook.refreshProject);
+  function reportProjectSwitchError(message: string): void {
+    projectGit.showToast(message, 'error');
+  }
   const fileHook = useFile();
   const editorHook = useEditor();
   const layoutHook = useLayout();
@@ -48,7 +51,7 @@ const App: Component = () => {
     return fileType === 'markdown' || fileType === 'html';
   };
 
-  useLifecycle();
+  useLifecycle(projectHook);
 
   createEffect(() => {
     const fileType = fileStore.currentFileType();
@@ -193,6 +196,7 @@ const App: Component = () => {
           activeTab={appStore.activeTab()}
           headings={fileStore.extractedHeadings()}
           loading={fileStore.loading()}
+          openingProject={projectHook.openingProject()}
           initialContent={editorStore.originalContent()}
           isDirty={editorStore.isDirty()}
           saving={editorStore.saving()}
@@ -256,6 +260,7 @@ const App: Component = () => {
           annotationColumnOpen={appStore.annotationsOpen()}
           headings={fileStore.extractedHeadings()}
           loading={fileStore.loading()}
+          openingProject={projectHook.openingProject()}
           initialContent={editorStore.originalContent()}
           isDirty={editorStore.isDirty()}
           saving={editorStore.saving()}

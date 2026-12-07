@@ -1,0 +1,78 @@
+.project-switch-status {
+  padding: 6px 16px 16px;
+}
+
+.project-switch-label {
+  margin: 0;
+  color: var(--color-text);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.project-switch-label strong {
+  color: var(--color-text-h);
+  font-weight: 600;
+}
+
+.project-switch-rows {
+  margin-top: 10px;
+  animation: project-switch-pulse 1.8s ease-in-out infinite alternate;
+}
+
+.project-switch-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 30px;
+}
+
+.project-switch-row::before,
+.project-switch-row span {
+  border-radius: 3px;
+  background: var(--color-border);
+}
+
+.project-switch-row::before {
+  content: '';
+  flex: 0 0 12px;
+  height: 10px;
+}
+
+.project-switch-row span {
+  flex: 1;
+  height: 8px;
+}
+
+.project-switch-compact {
+  position: absolute;
+  z-index: 8;
+  inset: 12px 12px auto auto;
+  max-width: min(320px, calc(100% - 24px));
+  padding: 8px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+  pointer-events: none;
+}
+
+.has-glass-header > .project-switch-compact {
+  top: calc(var(--doc-header-height) + 12px);
+}
+
+@media (pointer: coarse) {
+  .project-switch-row {
+    height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .project-switch-rows {
+    animation: none;
+  }
+}
+
+@keyframes project-switch-pulse {
+  from { opacity: 0.6; }
+  to { opacity: 1; }
+}

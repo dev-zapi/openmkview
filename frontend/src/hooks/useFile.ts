@@ -71,6 +71,7 @@ export const useFile = () => {
     fileStore.startLoading();
     try {
       const content = await api.getFileContent(path, project.id);
+      if (projectStore.state.activeProject?.id !== project.id) return;
 
       if (fileType === 'other' || content.binary) {
         // Source Fallback for text files without a dedicated renderer; binaries
@@ -94,6 +95,7 @@ export const useFile = () => {
       }
     } catch (error) {
       annotationStore.cancelPendingJump(path);
+      if (projectStore.state.activeProject?.id !== project.id) return;
       console.error('Failed to load file:', error);
       fileStore.setLoadError(
         offlineStore.online()
@@ -101,7 +103,7 @@ export const useFile = () => {
           : 'You are offline and this content is not cached',
       );
     } finally {
-      fileStore.finishLoading();
+      if (projectStore.state.activeProject?.id === project.id) fileStore.finishLoading();
     }
   };
 
@@ -121,6 +123,7 @@ export const useFile = () => {
       await api.moveToTrash(node.path, project.id, node.isFolder);
       
       const tree = await api.getFileTree(project.id);
+      if (projectStore.state.activeProject?.id !== project.id) return;
       fileStore.setFileTree(tree);
       
       if (fileStore.currentFile()?.path === node.path) {
@@ -173,6 +176,7 @@ export const useFile = () => {
       await api.renameFile(node.path, newName, project.id);
 
       const tree = await api.getFileTree(project.id);
+      if (projectStore.state.activeProject?.id !== project.id) return;
       fileStore.setFileTree(tree);
 
       // Annotations follow the file because the backend migrated their
@@ -196,7 +200,7 @@ export const useFile = () => {
     if (!project) return;
     
     const tree = await api.getFileTree(project.id);
-    fileStore.setFileTree(tree);
+    if (projectStore.state.activeProject?.id === project.id) fileStore.setFileTree(tree);
   };
 
   const closeDiff = () => {

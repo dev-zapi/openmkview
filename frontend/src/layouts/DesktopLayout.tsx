@@ -22,6 +22,7 @@ interface DesktopLayoutProps {
   annotationColumnOpen: boolean;
   headings: Heading[];
   loading: boolean;
+  openingProject?: Project | null;
   initialContent: string;
   isDirty: boolean;
   saving: boolean;
@@ -108,6 +109,7 @@ export const DesktopLayout: Component<DesktopLayoutProps> = (props) => {
       <SidebarPane
         project={props.activeProject}
         nodes={props.fileTree}
+        openingProjectName={props.openingProject?.name}
         open={props.sidebarOpen}
         sidebarWidth={props.sidebarWidth}
         transition={props.sidebarTransition}
@@ -137,6 +139,7 @@ export const DesktopLayout: Component<DesktopLayoutProps> = (props) => {
         isAnnotationColumnOpen={props.annotationColumnOpen}
         headings={props.headings}
         loading={props.loading}
+        openingProjectName={props.sidebarOpen && props.activeProject ? undefined : props.openingProject?.name}
         activeProjectId={props.activeProject?.id}
         initialContent={props.initialContent}
         isDirty={props.isDirty}

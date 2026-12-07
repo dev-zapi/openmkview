@@ -6,16 +6,15 @@ import { editorStore } from '../stores/editorStore';
 import { appStore } from '../stores/appStore';
 import { settingsStore, initSettingsEffects } from '../stores/settingsStore';
 import { diffStore } from '../stores/diffStore';
-import { onPopState, getCurrentRoute, navigateToProject, navigateToFile } from '../utils/router';
+import { onPopState, getCurrentRoute } from '../utils/router';
 import { loadSidebarWidth } from '../utils/settings';
 import { useLayout } from './useLayout';
-import { useProject } from './useProject';
+import type { useProject } from './useProject';
 import { useFile } from './useFile';
 import { initWorker } from '../services/shikiWorkerClient';
 import { updateBrowserThemeColor } from '../utils/theme';
 
-export const useLifecycle = () => {
-  const projectHook = useProject();
+export const useLifecycle = (projectHook: ReturnType<typeof useProject>) => {
   const fileHook = useFile();
   const layoutHook = useLayout();
 
@@ -49,15 +48,17 @@ export const useLifecycle = () => {
       if (route.projectId) {
         const project = projectStore.state.projects.find(p => p.id === route.projectId);
         if (project) {
-          await projectHook.switchProject(project, false);
-          if (route.filePath) {
+          const switched = await projectHook.switchProject(project, false);
+          if (switched && route.filePath) {
             await fileHook.openFile(route.filePath, false);
           }
         }
       } else {
+        projectHook.cancelProjectSwitch();
         projectStore.setActiveProject(null);
         fileStore.setFileTree([]);
         fileStore.closeFile();
+        fileStore.finishLoading();
       }
     });
 
@@ -65,8 +66,8 @@ export const useLifecycle = () => {
     if (route.projectId) {
       const project = projectList.find(p => p.id === route.projectId);
       if (project) {
-        await projectHook.switchProject(project, false);
-        if (route.filePath) {
+        const switched = await projectHook.switchProject(project, false);
+        if (switched && route.filePath) {
           await fileHook.openFile(route.filePath, false);
         }
       }

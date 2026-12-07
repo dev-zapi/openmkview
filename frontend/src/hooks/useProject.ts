@@ -1,3 +1,4 @@
+import { batch, createSignal } from 'solid-js';
 import { api } from '../services/api';
 import { projectStore } from '../stores/projectStore';
 import { fileStore } from '../stores/fileStore';
@@ -28,7 +29,17 @@ interface ProjectRefreshOptions {
   preserveDirtyFile?: boolean;
 }
 
-export const useProject = () => {
+export const useProject = (onSwitchError?: (message: string) => void) => {
+  const [openingProject, setOpeningProject] = createSignal<Project | null>(null);
+  let pendingSwitch: { projectId: number } | null = null;
+  let openingTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const cancelProjectSwitch = () => {
+    pendingSwitch = null;
+    clearTimeout(openingTimer);
+    setOpeningProject(null);
+  };
+
   const getColorPickerPosition = (rect: Pick<DOMRect, 'left' | 'right' | 'top'>) => {
     const x = rect.right + 8;
     const y = rect.top;
@@ -61,25 +72,39 @@ export const useProject = () => {
   const switchProject = async (project: Project, updateUrl: boolean = true): Promise<boolean> => {
     if (!confirmDiscardIfDirty()) return false;
 
-    fileStore.startLoading();
-    try {
-      const tree = await api.getFileTree(project.id);
-      projectStore.setActiveProject(project);
-      fileStore.setFileTree(tree);
-      diffStore.reset();
-      fileStore.closeFile();
-      editorStore.reset();
-      if (updateUrl) {
-        navigateToProject(project.id);
-      }
-    } catch (error) {
-      console.error('Failed to load file tree:', error);
-      return false;
-    } finally {
-      fileStore.finishLoading();
+    const request = { projectId: project.id };
+    pendingSwitch = request;
+    clearTimeout(openingTimer);
+    if (openingProject()) {
+      setOpeningProject(project);
+    } else {
+      openingTimer = setTimeout(() => setOpeningProject(project), 150);
     }
 
-    return true;
+    try {
+      const tree = await api.getFileTree(project.id);
+      if (pendingSwitch !== request) return false;
+
+      batch(() => {
+        projectStore.setActiveProject(project);
+        fileStore.setFileTree(tree);
+        diffStore.reset();
+        fileStore.closeFile();
+        fileStore.finishLoading();
+        editorStore.reset();
+        if (updateUrl) navigateToProject(project.id);
+        cancelProjectSwitch();
+      });
+      return true;
+    } catch (error) {
+      if (pendingSwitch === request) {
+        console.error('Failed to load file tree:', error);
+        onSwitchError?.(`Couldn't open “${project.name}”. Select the project to try again.`);
+      }
+      return false;
+    } finally {
+      if (pendingSwitch === request) cancelProjectSwitch();
+    }
   };
 
   const closeProject = async (projectId: number) => {
@@ -89,16 +114,19 @@ export const useProject = () => {
 
     try {
       await api.closeProject(projectId);
+      if (pendingSwitch?.projectId === projectId) cancelProjectSwitch();
       projectStore.removeProject(projectId);
       
-      if (isActiveProject) {
+      if (isActiveProject && !projectStore.state.activeProject) {
+        fileStore.closeFile();
+        fileStore.setFileTree([]);
+        fileStore.finishLoading();
+        if (pendingSwitch) return;
+
         const remainingProjects = projectStore.state.projects;
         if (remainingProjects.length > 0) {
           await switchProject(remainingProjects[0]);
         } else {
-          fileStore.closeFile();
-          fileStore.setFileTree([]);
-          projectStore.setActiveProject(null);
           navigateToHome();
         }
       }
@@ -122,7 +150,6 @@ export const useProject = () => {
   };
 
   const handleProjectOpened = async (recentProject: RecentProject) => {
-    fileStore.startLoading();
     appStore.closeOpenProjectDialog();
     
     try {
@@ -145,8 +172,6 @@ export const useProject = () => {
     } catch (error) {
       console.error('Failed to open project:', error);
       alert('Failed to open project. Please check the path and try again.');
-    } finally {
-      fileStore.finishLoading();
     }
   };
 
@@ -278,6 +303,8 @@ export const useProject = () => {
   return {
     confirmDiscardIfDirty,
     switchProject,
+    openingProject,
+    cancelProjectSwitch,
     closeProject,
     closeColorPickerProject,
     openProject,

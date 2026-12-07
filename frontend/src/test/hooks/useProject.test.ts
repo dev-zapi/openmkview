@@ -6,7 +6,7 @@ import { openProjectStore } from '../../stores/openProjectStore';
 import { editorStore } from '../../stores/editorStore';
 import { fileStore } from '../../stores/fileStore';
 import { api } from '../../services/api';
-import type { Project } from '../../types';
+import type { FileNode, Project } from '../../types';
 
 vi.mock('../../services/api', () => ({
   api: {
@@ -206,6 +206,43 @@ describe('useProject', () => {
     expect(projectStore.state.activeProject).toEqual(project);
     expect(editorStore.originalContent()).toBe('old');
     expect(editorStore.isDirty()).toBe(true);
+  });
+
+  it('keeps the current file visible and commits only the latest project switch', async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveOlder!: (tree: FileNode[]) => void;
+      const older = new Promise<FileNode[]>((resolve) => {
+        resolveOlder = resolve;
+      });
+      const beta = { ...project, id: 2, name: 'beta' };
+      const gamma = { ...project, id: 3, name: 'gamma' };
+      const currentFile = { path: 'README.md', fileName: 'README.md', content: '# Alpha' };
+      vi.mocked(api.getFileTree)
+        .mockReturnValueOnce(older)
+        .mockResolvedValueOnce([]);
+      projectStore.setActiveProject(project);
+      fileStore.setCurrentFile(currentFile);
+      const { openingProject, switchProject } = useProject();
+
+      const first = switchProject(beta, false);
+      expect(openingProject()).toBeNull();
+      vi.advanceTimersByTime(150);
+      expect(openingProject()).toEqual(beta);
+      expect(fileStore.currentFile()).toEqual(currentFile);
+      expect(fileStore.loading()).toBe(false);
+
+      const second = switchProject(gamma, false);
+      await expect(second).resolves.toBe(true);
+      resolveOlder([{ id: 'wrong.md', name: 'wrong.md', path: 'wrong.md', isFolder: false }]);
+      await expect(first).resolves.toBe(false);
+      expect(openingProject()).toBeNull();
+      expect(projectStore.state.activeProject).toEqual(gamma);
+      expect(fileStore.fileTree()).toEqual([]);
+      expect(fileStore.currentFile()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('preserves a dirty current file while refreshing the tree', async () => {
