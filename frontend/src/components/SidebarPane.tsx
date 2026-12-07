@@ -2,11 +2,13 @@ import { Component, Show } from 'solid-js';
 import type { Project, FileNode } from '../types';
 import type { RemoteGitAction } from '../utils/gitPanel';
 import FileTree from './FileTree';
+import { ProjectSwitchStatus } from './ProjectSwitchStatus';
 import SidebarHeader from './SidebarHeader';
 
 interface SidebarPaneProps {
   project: Project | null;
   nodes: FileNode[];
+  openingProjectName?: string;
   open: boolean;
   sidebarWidth: number;
   transition: string;
@@ -46,14 +48,19 @@ export const SidebarPane: Component<SidebarPaneProps> = (props) => {
           onCollapse={props.onCollapse}
         />
         <div class="sidebar-content">
-          <FileTree
-            nodes={props.nodes}
-            onFileClick={props.onFileClick}
-            onDelete={props.onDelete}
-            onCopyPath={props.onCopyPath}
-            onRename={props.onRename}
-            projectId={props.project?.id}
-          />
+          <Show when={props.openingProjectName}>
+            {(name) => <ProjectSwitchStatus name={name()} />}
+          </Show>
+          <div hidden={Boolean(props.openingProjectName)} style={{ height: '100%' }}>
+            <FileTree
+              nodes={props.nodes}
+              onFileClick={props.onFileClick}
+              onDelete={props.onDelete}
+              onCopyPath={props.onCopyPath}
+              onRename={props.onRename}
+              projectId={props.project?.id}
+            />
+          </div>
         </div>
         <div class="sidebar-resize-handle" onMouseDown={props.onStartDragging} />
       </aside>

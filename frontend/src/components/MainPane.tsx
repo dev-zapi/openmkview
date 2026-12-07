@@ -1,6 +1,7 @@
 import { Component, Show } from 'solid-js';
 import { MarkdownHeader } from './markdown-header';
 import { FileContentView } from './FileContentView';
+import { ProjectSwitchStatus } from './ProjectSwitchStatus';
 import OutlinePanel from './OutlinePanel';
 import AnnotationColumn from './AnnotationColumn';
 import { annotationStore } from '../stores/annotationStore';
@@ -22,6 +23,7 @@ interface MainPaneProps {
   onCloseAnnotationColumn?: () => void;
   headings: Heading[];
   loading: boolean;
+  openingProjectName?: string;
   activeProjectId?: number;
   initialContent: string;
   isDirty: boolean;
@@ -139,6 +141,10 @@ export const MainPane: Component<MainPaneProps> = (props) => {
         </Show>
 
         <div class="main-content" classList={{ 'has-glass-header': showDocumentHeader() }}>
+          <Show when={props.openingProjectName}>
+            {(name) => <ProjectSwitchStatus name={name()} compact />}
+          </Show>
+
           <Show when={props.loading}>
             <div class="loading">Loading...</div>
           </Show>

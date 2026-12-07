@@ -104,6 +104,7 @@ export const useProjectGit = (refreshProject: RefreshProject) => {
   return {
     operationForProject: (projectId: number) => operations()[projectId],
     runRemoteAction,
+    showToast,
     toast,
   };
 };

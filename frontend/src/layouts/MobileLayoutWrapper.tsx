@@ -5,6 +5,7 @@ import FileTree from '../components/FileTree';
 import OutlinePanel from '../components/OutlinePanel';
 import AnnotationColumn from '../components/AnnotationColumn';
 import MainPane from '../components/MainPane';
+import { ProjectSwitchStatus } from '../components/ProjectSwitchStatus';
 import { MarkdownHeader } from '../components/markdown-header';
 import { MobileViewBar } from '../components/markdown-header/MobileViewBar';
 import { useScrollSpy } from '../hooks/useScrollSpy';
@@ -26,6 +27,7 @@ interface MobileLayoutWrapperProps {
   activeTab: TabType;
   headings: Heading[];
   loading: boolean;
+  openingProject?: Project | null;
   initialContent: string;
   isDirty: boolean;
   saving: boolean;
@@ -291,17 +293,24 @@ onClick={() => {
         </>
       }
       sidebarContent={
-        <Show when={props.activeProject} fallback={<p class={styles.drawerEmptyState}>Tap the + button above to open a project</p>}>
-          <FileTree
-            nodes={props.fileTree}
-            onFileClick={props.onFileClick}
-            onDelete={props.onDelete}
-            onCopyPath={props.onCopyPath}
-            onRename={props.onRename}
-            projectId={props.activeProject?.id}
-            itemHeight={44}
-          />
-        </Show>
+        <>
+          <Show when={props.openingProject}>
+            {(project) => <ProjectSwitchStatus name={project().name} />}
+          </Show>
+          <div hidden={Boolean(props.openingProject)} style={{ height: '100%' }}>
+            <Show when={props.activeProject} fallback={<p class={styles.drawerEmptyState}>Tap the + button above to open a project</p>}>
+              <FileTree
+                nodes={props.fileTree}
+                onFileClick={props.onFileClick}
+                onDelete={props.onDelete}
+                onCopyPath={props.onCopyPath}
+                onRename={props.onRename}
+                projectId={props.activeProject?.id}
+                itemHeight={44}
+              />
+            </Show>
+          </div>
+        </>
       }
       outlinePanelContent={
         <OutlinePanel
@@ -416,6 +425,7 @@ onClick={() => {
           outlineCount={props.headings.length}
           headings={[]}
           loading={props.loading}
+          openingProjectName={mobileLayoutStore.leftDrawerOpen ? undefined : props.openingProject?.name}
           activeProjectId={props.activeProject?.id}
           initialContent={props.initialContent}
           isDirty={props.isDirty}

@@ -43,9 +43,10 @@ export const useEditor = () => {
         expectedModifiedAt
       );
 
-      if (response.success) {
+      if (response.success && projectStore.state.activeProject?.id === project.id) {
         editorStore.markSaved(content);
         const updatedFile = await api.getFileContent(file.path, project.id);
+        if (projectStore.state.activeProject?.id !== project.id) return;
         fileStore.setCurrentFile(updatedFile);
         // Anchors must re-resolve against the saved content; a Source visit
         // before Preview must not trust the pre-save status map.
@@ -61,7 +62,7 @@ export const useEditor = () => {
         alert(errorMessage);
       }
     } finally {
-      editorStore.finishSaving();
+      if (projectStore.state.activeProject?.id === project.id) editorStore.finishSaving();
     }
   };
 
